@@ -2,6 +2,7 @@
 
 mod app;
 mod keymap;
+mod markdown;
 mod view;
 
 use std::time::Duration;

@@ -30,7 +30,7 @@ fn no_color() -> bool {
     *NO.get_or_init(|| std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()))
 }
 
-fn fg(c: Color) -> Style {
+pub(super) fn fg(c: Color) -> Style {
     if no_color() {
         Style::new()
     } else {
@@ -38,7 +38,7 @@ fn fg(c: Color) -> Style {
     }
 }
 
-fn dim() -> Style {
+pub(super) fn dim() -> Style {
     Style::new().add_modifier(Modifier::DIM)
 }
 
@@ -106,12 +106,7 @@ fn human_size(bytes: u64) -> String {
     }
 }
 
-/// Removes control characters so message text cannot drive the terminal (ADR-0009).
-fn clean(s: &str) -> String {
-    s.chars()
-        .filter(|c| !c.is_control() || *c == '\n')
-        .collect()
-}
+use super::markdown::{self, clean};
 
 /// Word wrap by display width; long words are split.
 pub fn wrap(text: &str, width: usize) -> Vec<String> {
@@ -511,14 +506,8 @@ fn message_lines(
                 Span::styled(if m.edited { " (edited)" } else { "" }, dim()),
             ]));
         }
-        let mentions_me = m.text.contains(&me_tag);
-        for row in wrap(&clean(&m.text), body_w) {
-            let mut spans = vec![Span::raw("  ")];
-            spans.extend(highlight_inline(&row, &me_tag));
-            let mut line = Line::from(spans);
-            if mentions_me {
-                line = line.style(fg(Color::Yellow));
-            }
+        for mut line in markdown::render(&m.text, body_w, &me_tag) {
+            line.spans.insert(0, Span::raw("  "));
             lines.push(line);
         }
         for a in &m.attachments {
@@ -579,28 +568,6 @@ fn message_lines(
         prev = Some(m);
     }
     (lines, ranges)
-}
-
-/// `inline code` and mentions of me.
-fn highlight_inline(row: &str, me_tag: &str) -> Vec<Span<'static>> {
-    let mut spans = Vec::new();
-    for (i, part) in row.split('`').enumerate() {
-        if i % 2 == 1 {
-            spans.push(Span::styled(part.to_owned(), fg(Color::Magenta)));
-            continue;
-        }
-        let mut rest = part;
-        while let Some(at) = rest.find(me_tag) {
-            spans.push(Span::raw(rest[..at].to_owned()));
-            spans.push(Span::styled(
-                me_tag.to_owned(),
-                fg(Color::Yellow).add_modifier(Modifier::BOLD | Modifier::REVERSED),
-            ));
-            rest = &rest[at + me_tag.len()..];
-        }
-        spans.push(Span::raw(rest.to_owned()));
-    }
-    spans
 }
 
 /// Bottom-anchored scroll that keeps the selected message visible.
@@ -915,11 +882,11 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect) {
             Span::styled(who, style.add_modifier(Modifier::BOLD)),
             Span::styled(format!(" · {}", clock(m.at)), dim()),
         ]));
-        for row in wrap(&clean(&m.body), w.saturating_sub(2)) {
-            let line = Line::from(vec![
+        for mut line in markdown::render_email(&m.body, w.saturating_sub(2)) {
+            line.spans.insert(
+                0,
                 Span::styled(if m.note { "┃ " } else { "  " }, fg(Color::Yellow)),
-                Span::raw(row),
-            ]);
+            );
             lines.push(line);
         }
     }
@@ -1103,14 +1070,6 @@ mod tests {
         assert_eq!(wrap("abcdefgh", 3), vec!["abc", "def", "gh"]);
         assert!(wrap("🎉🎉🎉🎉", 4).iter().all(|l| l.width() <= 4));
         assert_eq!(wrap("a\nb", 10), vec!["a", "b"]);
-    }
-
-    #[test]
-    fn clean_strips_escape_sequences() {
-        assert_eq!(
-            clean("hi\x1b]52;c;ZXZpbA==\x07there\n"),
-            "hi]52;c;ZXZpbA==there\n"
-        );
     }
 
     #[test]

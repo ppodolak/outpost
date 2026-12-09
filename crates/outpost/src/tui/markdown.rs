@@ -1,0 +1,697 @@
+//! Message text to styled terminal lines (ADR-0009, ADR-0015).
+//!
+//! Chat text is CommonMark with chat conventions: single newlines are line
+//! breaks, `@name` mentions, `:shortcode:` emoji. Code blocks are highlighted
+//! with syntect, mapped onto the 16 ANSI colours so the user's theme applies.
+
+use std::sync::OnceLock;
+
+use pulldown_cmark::{CodeBlockKind, Event, HeadingLevel, Options, Parser, Tag, TagEnd};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use syntect::easy::ScopeRangeIterator;
+use syntect::parsing::{ParseState, ScopeStack, SyntaxSet};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use super::view::{dim, fg};
+
+const SHORTCODES: &[(&str, &str)] = &[
+    ("+1", "👍"),
+    ("thumbsup", "👍"),
+    ("-1", "👎"),
+    ("tada", "🎉"),
+    ("joy", "😂"),
+    ("smile", "😄"),
+    ("eyes", "👀"),
+    ("rocket", "🚀"),
+    ("white_check_mark", "✅"),
+    ("pray", "🙏"),
+    ("fire", "🔥"),
+    ("heart", "❤"),
+    ("wave", "👋"),
+    ("thinking", "🤔"),
+    ("100", "💯"),
+    ("warning", "⚠"),
+    ("x", "❌"),
+    ("bug", "🐛"),
+    ("sparkles", "✨"),
+    ("coffee", "☕"),
+    ("clap", "👏"),
+    ("slightly_smiling_face", "🙂"),
+    ("sweat_smile", "😅"),
+    ("ok_hand", "👌"),
+    ("muscle", "💪"),
+];
+
+/// Display-safe text: no control characters, `:shortcodes:` replaced,
+/// emoji sequences whose width terminals disagree on simplified (ADR-0015).
+pub fn clean(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\n' | '\t' => out.push(if c == '\t' { ' ' } else { c }),
+            c if c.is_control() => {}
+            // Variation selector 16 and skin-tone modifiers change width in some terminals only.
+            '\u{FE0F}' | '\u{1F3FB}'..='\u{1F3FF}' => {}
+            // Zero-width joiner: keep the first emoji of the sequence, drop the rest.
+            '\u{200D}' => {
+                chars.next();
+            }
+            _ => out.push(c),
+        }
+    }
+    replace_shortcodes(&out)
+}
+
+fn replace_shortcodes(s: &str) -> String {
+    if !s.contains(':') {
+        return s.to_owned();
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(start) = rest.find(':') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let end = after.find(':').filter(|&e| {
+            e > 0
+                && after[..e]
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '+' || c == '-')
+        });
+        match end.and_then(|e| {
+            SHORTCODES
+                .iter()
+                .find(|(k, _)| *k == &after[..e])
+                .map(|(_, v)| (e, v))
+        }) {
+            Some((e, emoji)) => {
+                out.push_str(emoji);
+                rest = &after[e + 1..];
+            }
+            None => {
+                out.push(':');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Styled word wrap: keeps span styles across line breaks.
+struct Wrapper {
+    width: usize,
+    lines: Vec<Line<'static>>,
+    cur: Vec<Span<'static>>,
+    cur_w: usize,
+    /// Prefix for continuation lines (indent, quote bar).
+    prefix: Vec<Span<'static>>,
+    prefix_w: usize,
+    pending_space: bool,
+}
+
+impl Wrapper {
+    fn new(width: usize) -> Self {
+        Self {
+            width: width.max(4),
+            lines: vec![],
+            cur: vec![],
+            cur_w: 0,
+            prefix: vec![],
+            prefix_w: 0,
+            pending_space: false,
+        }
+    }
+
+    fn set_prefix(&mut self, prefix: Vec<Span<'static>>) {
+        self.prefix_w = prefix.iter().map(|s| s.content.width()).sum();
+        self.prefix = prefix;
+    }
+
+    fn start_line(&mut self, first_prefix: Option<Vec<Span<'static>>>) {
+        let p = first_prefix.unwrap_or_else(|| self.prefix.clone());
+        self.cur_w = p.iter().map(|s| s.content.width()).sum();
+        self.cur = p;
+        self.pending_space = false;
+    }
+
+    fn line_has_text(&self) -> bool {
+        self.cur_w > self.prefix_w
+    }
+
+    fn break_line(&mut self) {
+        let line = Line::from(std::mem::take(&mut self.cur));
+        self.lines.push(line);
+        self.start_line(None);
+    }
+
+    fn push_word(&mut self, word: &str, style: Style) {
+        let ww = word.width();
+        let space = usize::from(self.pending_space && self.line_has_text());
+        if self.line_has_text() && self.cur_w + space + ww > self.width {
+            self.break_line();
+        } else if space == 1 {
+            self.cur.push(Span::raw(" "));
+            self.cur_w += 1;
+        }
+        self.pending_space = false;
+        if self.prefix_w + ww <= self.width {
+            self.cur.push(Span::styled(word.to_owned(), style));
+            self.cur_w += ww;
+            return;
+        }
+        // Longer than a line: split by characters.
+        let mut chunk = String::new();
+        for ch in word.chars() {
+            let cw = ch.width().unwrap_or(0);
+            if self.cur_w + cw > self.width {
+                self.cur
+                    .push(Span::styled(std::mem::take(&mut chunk), style));
+                self.break_line();
+            }
+            chunk.push(ch);
+            self.cur_w += cw;
+        }
+        self.cur.push(Span::styled(chunk, style));
+    }
+
+    fn push_text(&mut self, text: &str, style: Style, me_tag: &str) {
+        for (i, part) in text.split('\n').enumerate() {
+            if i > 0 {
+                self.break_line();
+            }
+            for (j, word) in part.split(' ').enumerate() {
+                if j > 0 {
+                    self.pending_space = true;
+                }
+                if word.is_empty() {
+                    continue;
+                }
+                let style = if !me_tag.is_empty()
+                    && word.trim_end_matches(|c: char| !c.is_alphanumeric()) == me_tag
+                {
+                    style
+                        .patch(fg(Color::Yellow))
+                        .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+                } else if word.starts_with('@') && word.len() > 1 {
+                    style.patch(fg(Color::Cyan))
+                } else {
+                    style
+                };
+                self.push_word(word, style);
+            }
+        }
+    }
+
+    fn finish_block(&mut self) {
+        if self.line_has_text() {
+            self.break_line();
+        }
+    }
+
+    fn into_lines(mut self) -> Vec<Line<'static>> {
+        self.finish_block();
+        while self.lines.last().is_some_and(|l| l.width() == 0) {
+            self.lines.pop();
+        }
+        self.lines
+    }
+}
+
+fn syntaxes() -> &'static SyntaxSet {
+    static SET: OnceLock<SyntaxSet> = OnceLock::new();
+    SET.get_or_init(SyntaxSet::load_defaults_newlines)
+}
+
+fn scope_style(stack: &ScopeStack) -> Style {
+    // Innermost scope wins.
+    for scope in stack.as_slice().iter().rev() {
+        let name = scope.build_string();
+        let style = match () {
+            _ if name.starts_with("comment") => dim().add_modifier(Modifier::ITALIC),
+            _ if name.starts_with("string") => fg(Color::Green),
+            _ if name.starts_with("constant.numeric") || name.starts_with("constant.language") => {
+                fg(Color::Yellow)
+            }
+            _ if name.starts_with("keyword") || name.starts_with("storage") => fg(Color::Magenta),
+            _ if name.starts_with("entity.name.function")
+                || name.starts_with("support.function") =>
+            {
+                fg(Color::Blue)
+            }
+            _ if name.starts_with("entity.name") || name.starts_with("support.type") => {
+                fg(Color::Cyan)
+            }
+            _ if name.starts_with("variable.parameter") => fg(Color::Red),
+            _ => continue,
+        };
+        return style;
+    }
+    Style::new()
+}
+
+/// Highlights `code` for `lang` (a fence tag or file extension). Unknown
+/// languages come back unstyled. Lines are not wrapped.
+pub fn highlight(code: &str, lang: &str) -> Vec<Vec<Span<'static>>> {
+    let set = syntaxes();
+    let syntax = set
+        .find_syntax_by_token(lang)
+        .or_else(|| set.find_syntax_by_extension(lang))
+        .filter(|_| !lang.is_empty());
+    let Some(syntax) = syntax else {
+        return code
+            .lines()
+            .map(|l| vec![Span::raw(l.to_owned())])
+            .collect();
+    };
+    let mut state = ParseState::new(syntax);
+    let mut stack = ScopeStack::new();
+    let mut out = Vec::new();
+    for line in syntect::util::LinesWithEndings::from(code) {
+        let Ok(ops) = state.parse_line(line, set) else {
+            out.push(vec![Span::raw(line.trim_end_matches('\n').to_owned())]);
+            continue;
+        };
+        let mut spans = Vec::new();
+        for (range, op) in ScopeRangeIterator::new(&ops, line) {
+            let _ = stack.apply(op);
+            let text = line[range].trim_end_matches('\n');
+            if !text.is_empty() {
+                spans.push(Span::styled(text.to_owned(), scope_style(&stack)));
+            }
+        }
+        out.push(spans);
+    }
+    out
+}
+
+fn truncate_spans(spans: Vec<Span<'static>>, width: usize) -> Vec<Span<'static>> {
+    let mut out = Vec::new();
+    let mut w = 0;
+    for s in spans {
+        let sw = s.content.width();
+        if w + sw <= width {
+            w += sw;
+            out.push(s);
+            continue;
+        }
+        let mut cut = String::new();
+        for ch in s.content.chars() {
+            let cw = ch.width().unwrap_or(0);
+            if w + cw + 1 > width {
+                break;
+            }
+            cut.push(ch);
+            w += cw;
+        }
+        out.push(Span::styled(cut, s.style));
+        out.push(Span::styled("…", dim()));
+        break;
+    }
+    out
+}
+
+/// Renders chat markdown into lines at most `width` columns wide.
+/// `me_tag` (e.g. "@you") is highlighted wherever it appears.
+pub fn render(text: &str, width: usize, me_tag: &str) -> Vec<Line<'static>> {
+    let text = clean(text);
+    let mut opts = Options::empty();
+    opts.insert(Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS);
+    let mut w = Wrapper::new(width);
+    w.start_line(None);
+
+    let mut style_stack: Vec<Style> = vec![Style::new()];
+    let mut lists: Vec<Option<u64>> = Vec::new();
+    let mut quote_depth = 0usize;
+    let mut code: Option<(String, String)> = None;
+    let mut link: Option<String> = None;
+    let mut table: Option<Vec<Vec<String>>> = None;
+    let mut cell = String::new();
+
+    let prefix_for = |quote_depth: usize, lists: &Vec<Option<u64>>| -> Vec<Span<'static>> {
+        let mut p = Vec::new();
+        for _ in 0..quote_depth {
+            p.push(Span::styled("│ ", dim()));
+        }
+        if !lists.is_empty() {
+            p.push(Span::raw("  ".repeat(lists.len())));
+        }
+        p
+    };
+
+    for event in Parser::new_ext(&text, opts) {
+        let style = *style_stack.last().unwrap_or(&Style::new());
+        if let Some(rows) = table.as_mut() {
+            match event {
+                Event::Text(t) | Event::Code(t) => cell.push_str(&t),
+                Event::End(TagEnd::TableCell) => rows
+                    .last_mut()
+                    .map(|r| r.push(std::mem::take(&mut cell)))
+                    .unwrap_or(()),
+                Event::Start(Tag::TableHead | Tag::TableRow) => rows.push(Vec::new()),
+                Event::End(TagEnd::Table) => {
+                    let rows = table.take().unwrap_or_default();
+                    render_table(&mut w, &rows);
+                }
+                _ => {}
+            }
+            continue;
+        }
+        match event {
+            Event::Start(Tag::Paragraph) => {}
+            Event::End(TagEnd::Paragraph) => {
+                w.finish_block();
+                if lists.is_empty() && quote_depth == 0 {
+                    w.lines.push(Line::raw(""));
+                }
+            }
+            Event::Start(Tag::Heading { level, .. }) => {
+                let mut s = style.add_modifier(Modifier::BOLD);
+                if level == HeadingLevel::H1 {
+                    s = s.add_modifier(Modifier::UNDERLINED);
+                }
+                style_stack.push(s);
+            }
+            Event::End(TagEnd::Heading(_)) => {
+                style_stack.pop();
+                w.finish_block();
+            }
+            Event::Start(Tag::BlockQuote(_)) => {
+                w.finish_block();
+                quote_depth += 1;
+                w.set_prefix(prefix_for(quote_depth, &lists));
+                w.start_line(None);
+                style_stack.push(style.add_modifier(Modifier::ITALIC));
+            }
+            Event::End(TagEnd::BlockQuote(_)) => {
+                w.finish_block();
+                quote_depth -= 1;
+                style_stack.pop();
+                w.set_prefix(prefix_for(quote_depth, &lists));
+                w.start_line(None);
+            }
+            Event::Start(Tag::List(start)) => {
+                w.finish_block();
+                lists.push(start);
+            }
+            Event::End(TagEnd::List(_)) => {
+                lists.pop();
+                w.set_prefix(prefix_for(quote_depth, &lists));
+                w.start_line(None);
+            }
+            Event::Start(Tag::Item) => {
+                w.finish_block();
+                let depth = lists.len();
+                let bullet = match lists.last_mut() {
+                    Some(Some(n)) => {
+                        let b = format!("{n}. ");
+                        *n += 1;
+                        b
+                    }
+                    _ => if depth > 1 { "◦ " } else { "• " }.to_owned(),
+                };
+                let mut first = prefix_for(quote_depth, &lists[..depth - 1].to_vec());
+                first.push(Span::styled(bullet.clone(), fg(Color::Cyan)));
+                let mut cont = prefix_for(quote_depth, &lists[..depth - 1].to_vec());
+                cont.push(Span::raw(" ".repeat(bullet.width())));
+                w.set_prefix(cont);
+                w.start_line(Some(first));
+            }
+            Event::End(TagEnd::Item) => w.finish_block(),
+            Event::TaskListMarker(done) => {
+                w.push_word(if done { "☑" } else { "☐" }, fg(Color::Cyan));
+                w.pending_space = true;
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                w.finish_block();
+                let lang = match kind {
+                    CodeBlockKind::Fenced(l) => {
+                        l.split_whitespace().next().unwrap_or("").to_owned()
+                    }
+                    CodeBlockKind::Indented => String::new(),
+                };
+                code = Some((lang, String::new()));
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                let (lang, body) = code.take().unwrap_or_default();
+                let bar = || Span::styled("▎ ", fg(Color::Magenta));
+                if !lang.is_empty() {
+                    w.lines
+                        .push(Line::from(vec![bar(), Span::styled(lang.clone(), dim())]));
+                }
+                for spans in highlight(body.trim_end_matches('\n'), &lang) {
+                    let mut line = w.prefix.clone();
+                    line.push(bar());
+                    line.extend(truncate_spans(
+                        spans,
+                        w.width.saturating_sub(w.prefix_w + 2),
+                    ));
+                    w.lines.push(Line::from(line));
+                }
+                w.lines.push(Line::raw(""));
+                w.start_line(None);
+            }
+            Event::Text(t) => match code.as_mut() {
+                Some((_, body)) => body.push_str(&t),
+                None => w.push_text(&t, style, me_tag),
+            },
+            Event::Code(t) => w.push_word(&t, style.patch(fg(Color::Magenta))),
+            Event::Start(Tag::Emphasis) => style_stack.push(style.add_modifier(Modifier::ITALIC)),
+            Event::Start(Tag::Strong) => style_stack.push(style.add_modifier(Modifier::BOLD)),
+            Event::Start(Tag::Strikethrough) => {
+                style_stack.push(style.add_modifier(Modifier::CROSSED_OUT))
+            }
+            Event::End(TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough) => {
+                style_stack.pop();
+            }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                link = Some(dest_url.to_string());
+                style_stack.push(
+                    style
+                        .patch(fg(Color::Blue))
+                        .add_modifier(Modifier::UNDERLINED),
+                );
+            }
+            Event::End(TagEnd::Link) => {
+                style_stack.pop();
+                // Show the target when the label hides it, so a link cannot disguise where it goes.
+                if let Some(url) = link.take() {
+                    let shown = w.cur.iter().rev().take(4).any(|s| {
+                        s.content.contains(
+                            url.trim_start_matches("https://")
+                                .trim_start_matches("http://"),
+                        )
+                    });
+                    if !shown {
+                        w.pending_space = true;
+                        w.push_word(&format!("({url})"), dim());
+                    }
+                }
+            }
+            Event::SoftBreak | Event::HardBreak => w.break_line(),
+            Event::Rule => {
+                w.finish_block();
+                w.lines
+                    .push(Line::styled("─".repeat(w.width.min(40)), dim()));
+            }
+            Event::Start(Tag::Table(_)) => {
+                w.finish_block();
+                table = Some(Vec::new());
+            }
+            // Raw HTML in chat: show as text rather than interpret it.
+            Event::Html(t) | Event::InlineHtml(t) => w.push_text(&t, dim(), ""),
+            _ => {}
+        }
+    }
+    w.into_lines()
+}
+
+fn render_table(w: &mut Wrapper, rows: &[Vec<String>]) {
+    let cols = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let widths: Vec<usize> = (0..cols)
+        .map(|c| {
+            rows.iter()
+                .filter_map(|r| r.get(c))
+                .map(|s| s.width())
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
+    let total: usize = widths.iter().sum::<usize>() + 3 * cols.saturating_sub(1);
+    let header = rows.first().cloned().unwrap_or_default();
+    if total <= w.width {
+        for (i, row) in rows.iter().enumerate() {
+            let mut spans = Vec::new();
+            for (c, width) in widths.iter().enumerate() {
+                if c > 0 {
+                    spans.push(Span::styled(" │ ", dim()));
+                }
+                let cell = row.get(c).map(String::as_str).unwrap_or("");
+                let style = if i == 0 {
+                    Style::new().add_modifier(Modifier::BOLD)
+                } else {
+                    Style::new()
+                };
+                spans.push(Span::styled(
+                    format!("{cell}{}", " ".repeat(width - cell.width())),
+                    style,
+                ));
+            }
+            w.lines.push(Line::from(spans));
+            if i == 0 {
+                w.lines.push(Line::styled("─".repeat(total), dim()));
+            }
+        }
+    } else {
+        // Too wide: one "header: value" line per cell.
+        for row in rows.iter().skip(1) {
+            for (c, cell) in row.iter().enumerate() {
+                let label = header.get(c).cloned().unwrap_or_default();
+                w.lines.push(Line::from(vec![
+                    Span::styled(format!("{label}: "), dim()),
+                    Span::raw(cell.clone()),
+                ]));
+            }
+            w.lines.push(Line::raw(""));
+        }
+    }
+    w.start_line(None);
+}
+
+/// Plain email body: wrapped, with quoted history (`>` lines) collapsed.
+pub fn render_email(body: &str, width: usize) -> Vec<Line<'static>> {
+    let body = clean(body);
+    let mut out = Vec::new();
+    let mut quoted = 0usize;
+    let flush = |out: &mut Vec<Line<'static>>, quoted: &mut usize| {
+        if *quoted > 0 {
+            out.push(Line::styled(format!("[… quoted {} lines]", *quoted), dim()));
+            *quoted = 0;
+        }
+    };
+    let mut signature = false;
+    for line in body.lines() {
+        if line.trim_start().starts_with('>') {
+            quoted += 1;
+            continue;
+        }
+        flush(&mut out, &mut quoted);
+        signature |= line == "-- ";
+        let mut wr = Wrapper::new(width);
+        wr.start_line(None);
+        wr.push_text(line, if signature { dim() } else { Style::new() }, "");
+        let lines = wr.into_lines();
+        if lines.is_empty() {
+            out.push(Line::raw(""));
+        }
+        out.extend(lines);
+    }
+    flush(&mut out, &mut quoted);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(lines: &[Line]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect())
+            .collect()
+    }
+
+    fn has_mod(lines: &[Line], word: &str, m: Modifier) -> bool {
+        lines
+            .iter()
+            .flat_map(|l| &l.spans)
+            .any(|s| s.content.contains(word) && s.style.add_modifier.contains(m))
+    }
+
+    #[test]
+    fn inline_styles() {
+        let l = render("a **bold** and *it* and ~~gone~~ `code`", 80, "@you");
+        assert_eq!(text(&l), vec!["a bold and it and gone code"]);
+        assert!(has_mod(&l, "bold", Modifier::BOLD));
+        assert!(has_mod(&l, "it", Modifier::ITALIC));
+        assert!(has_mod(&l, "gone", Modifier::CROSSED_OUT));
+    }
+
+    #[test]
+    fn newlines_are_breaks_and_mentions_highlight() {
+        let l = render("hi @you,\nsecond line", 80, "@you");
+        assert_eq!(text(&l), vec!["hi @you,", "second line"]);
+        assert!(has_mod(&l, "@you", Modifier::REVERSED));
+    }
+
+    #[test]
+    fn wraps_with_hanging_indent_in_lists() {
+        let l = render("- one two three four five\n- six", 14, "");
+        assert_eq!(
+            text(&l),
+            vec!["• one two", "  three four", "  five", "• six"]
+        );
+        let n = render("1. first\n2. second", 20, "");
+        assert_eq!(text(&n), vec!["1. first", "2. second"]);
+    }
+
+    #[test]
+    fn code_block_is_highlighted_and_not_wrapped() {
+        let l = render("```rust\nfn main() { let x = 1; }\n```", 14, "");
+        let t = text(&l);
+        assert_eq!(t[0], "▎ rust");
+        assert!(
+            t[1].starts_with("▎ fn main()") && t[1].ends_with('…'),
+            "{t:?}"
+        );
+        assert!(
+            l[1].spans
+                .iter()
+                .any(|s| s.content == "fn" && s.style.fg == Some(Color::Magenta))
+        );
+    }
+
+    #[test]
+    fn links_show_hidden_targets() {
+        assert_eq!(
+            text(&render("[docs](https://evil.example)", 80, "")),
+            vec!["docs (https://evil.example)"]
+        );
+        assert_eq!(
+            text(&render("<https://ok.example>", 80, "")),
+            vec!["https://ok.example"]
+        );
+    }
+
+    #[test]
+    fn quotes_tables_tasks() {
+        assert_eq!(
+            text(&render("> quoted text", 80, "")),
+            vec!["│ quoted text"]
+        );
+        let t = text(&render("| a | bb |\n|---|---|\n| 1 | 2 |", 80, ""));
+        assert_eq!(t, vec!["a │ bb", "──────", "1 │ 2 "]);
+        assert_eq!(
+            text(&render("- [x] done\n- [ ] todo", 80, "")),
+            vec!["• ☑ done", "• ☐ todo"]
+        );
+    }
+
+    #[test]
+    fn clean_handles_emoji_and_escapes() {
+        assert_eq!(clean("ok :tada: :nope: 10:30"), "ok 🎉 :nope: 10:30");
+        assert_eq!(clean("👩\u{200D}💻 dev"), "👩 dev");
+        assert_eq!(clean("👍\u{1F3FD} ❤\u{FE0F}"), "👍 ❤");
+        assert_eq!(clean("a\x1b[2Jb\x07"), "a[2Jb");
+    }
+
+    #[test]
+    fn email_collapses_quotes() {
+        let l = render_email("Thanks!\n\n> old\n> older\n-- \nJan", 40);
+        assert_eq!(
+            text(&l),
+            vec!["Thanks!", "", "[… quoted 2 lines]", "--", "Jan"]
+        );
+    }
+}

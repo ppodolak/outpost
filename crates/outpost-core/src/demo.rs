@@ -120,6 +120,13 @@ pub fn snapshot(now: i64) -> Snapshot {
             "Grafana: reconnects dropped from 1.2k/h to 90/h 🎉",
         ),
         msg(
+            "b6b",
+            "backend",
+            "kasia",
+            now - 18 * min,
+            "The fix in one place, **retry with jitter**:\n```rust\nlet delay = base * 2u32.pow(attempt).min(30);\nsleep(delay + jitter()).await; // spread reconnects\n```\n- before: ~~1.2k/h~~\n- after: `90/h`\n\nDetails in [the runbook](https://wiki.example/runbooks/socket).",
+        ),
+        msg(
             "b7",
             "backend",
             "piotr",
@@ -130,7 +137,7 @@ pub fn snapshot(now: i64) -> Snapshot {
     backend[3].reactions = vec![reaction("👍", 2, true), reaction("🚀", 1, false)];
     backend[3].reply_count = 2;
     backend[5].reactions = vec![reaction("🎉", 3, false)];
-    backend[6].attachments = vec![
+    backend[7].attachments = vec![
         Attachment {
             id: "a1".into(),
             name: "reconnects-before-after.png".into(),
