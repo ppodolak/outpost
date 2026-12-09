@@ -3,8 +3,9 @@
 A terminal client for Inbox: team chat and the shared help desk in one
 keyboard-driven UI. macOS and Linux.
 
-> Early development. The full-screen UI runs on built-in demo data; the live
-> connection is in progress (see `docs/plan.md`).
+> Early development. Everything runs on built-in demo data (`--demo`). The
+> live connection is built and tested against a fake server; signing in to a
+> real Inbox needs a client id and secret from an admin (see `docs/plan.md`).
 
 ## Try it
 
@@ -33,6 +34,38 @@ and your messages, reactions and ticket actions apply locally.
 | `g`, `]` | prefixes; a popup shows what can follow |
 | `?` | all keys |
 | `:q` or `q` | quit |
+
+## Commands
+
+Every command takes `--demo` (no account), `--profile <name>` and `--json`.
+
+```sh
+outpost chat channels [--unread]
+outpost chat read '#backend' [--limit 20] [--thread <id>]
+outpost chat send '@anna' "text"          # or pipe the body on stdin
+outpost chat send '#backend' --attach report.pdf "here it is"
+outpost unread
+outpost desk list [--status open|snoozed|closed|all]
+outpost desk read <id>
+outpost desk set <id> --status closed --assign me
+outpost search "rollback" [--desk]
+```
+
+Exit codes: 0 ok, 2 usage, 3 not signed in, 4 not found or ambiguous,
+6 network, 1 anything else. JSON timestamps are ISO-8601 UTC.
+
+## Sign in
+
+```sh
+outpost login            # browser; falls back to a device code over SSH
+outpost login --device
+outpost whoami
+outpost                  # full-screen client for the signed-in profile
+```
+
+A profile needs `api_url`, `auth_issuer` and `client_id`; the client secret
+comes from `OUTPOST_CLIENT_SECRET`, `client_secret_command` or the keyring,
+never from the config file.
 
 ## Configuration
 

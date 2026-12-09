@@ -1,0 +1,598 @@
+//! Non-interactive commands (ADR-0011): the same core the TUI uses, human
+//! output by default and `--json` for scripts. Diagnostics go to stderr,
+//! results to stdout.
+
+use std::io::{IsTerminal, Read};
+use std::path::PathBuf;
+
+use clap::Subcommand;
+use outpost_core::graphql::Api;
+use outpost_core::live::Live;
+use outpost_core::model::*;
+use outpost_core::{Error, Result, demo};
+use serde_json::{Value, json};
+
+#[derive(Subcommand)]
+pub enum ChatCmd {
+    /// List channels and direct messages.
+    Channels {
+        /// Only conversations with unread messages.
+        #[arg(long)]
+        unread: bool,
+    },
+    /// Print recent messages of a channel or thread.
+    Read {
+        /// `#channel`, `@person` or an id.
+        target: String,
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+        /// Thread root message id.
+        #[arg(long)]
+        thread: Option<String>,
+    },
+    /// Send a message. Without TEXT (or with `-`) the body is read from stdin.
+    Send {
+        target: String,
+        text: Option<String>,
+        /// Reply in this thread (root message id).
+        #[arg(long)]
+        thread: Option<String>,
+        /// File to attach; repeatable.
+        #[arg(long = "attach")]
+        files: Vec<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum DeskCmd {
+    /// List help desk conversations, longest waiting first.
+    List {
+        /// open, snoozed, closed or all.
+        #[arg(long, default_value = "open")]
+        status: String,
+    },
+    /// Print a conversation.
+    Read { id: String },
+    /// Change status or assignee.
+    Set {
+        id: String,
+        /// open, snoozed or closed.
+        #[arg(long)]
+        status: Option<String>,
+        /// `me` or a user id.
+        #[arg(long)]
+        assign: Option<String>,
+    },
+}
+
+/// Where the data comes from: the built-in demo or the signed-in profile.
+pub enum Source {
+    Demo(Snapshot),
+    Live(Box<Live>),
+}
+
+impl Source {
+    pub async fn open(demo: bool, profile: Option<&str>) -> Result<Self> {
+        if demo {
+            return Ok(Source::Demo(demo::snapshot(now())));
+        }
+        let resolved = outpost_core::config::load()?.resolve(profile)?;
+        let (live, _) = Live::connect(Api::new(outpost_core::http_client(), resolved)).await?;
+        Ok(Source::Live(Box::new(live)))
+    }
+
+    fn snap(&self) -> &Snapshot {
+        match self {
+            Source::Demo(s) => s,
+            Source::Live(l) => l.snapshot(),
+        }
+    }
+
+    async fn messages(&self, channel_id: &str, thread: Option<&str>) -> Result<Vec<Message>> {
+        match self {
+            Source::Demo(s) => Ok(s
+                .messages
+                .get(channel_id)
+                .into_iter()
+                .flatten()
+                .filter(|m| match thread {
+                    Some(t) => m.id == t || m.thread_root.as_deref() == Some(t),
+                    None => m.thread_root.is_none(),
+                })
+                .cloned()
+                .collect()),
+            Source::Live(l) => {
+                let mut msgs = l.messages(channel_id, thread).await?;
+                if thread.is_none() {
+                    msgs.retain(|m| m.thread_root.is_none());
+                }
+                Ok(msgs)
+            }
+        }
+    }
+
+    async fn exec(&mut self, cmd: Command) -> Result<Vec<Event>> {
+        match self {
+            Source::Demo(s) => {
+                let mut n = 0;
+                Ok(demo::apply(s, cmd, &mut || {
+                    n += 1;
+                    format!("demo-{n}")
+                }))
+            }
+            Source::Live(l) => l.handle(cmd).await,
+        }
+    }
+}
+
+fn now() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+
+fn iso(ts: i64) -> String {
+    jiff::Timestamp::from_second(ts)
+        .map(|t| t.to_string())
+        .unwrap_or_default()
+}
+
+fn local_time(ts: i64) -> String {
+    jiff::Timestamp::from_second(ts)
+        .map(|t| {
+            t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%Y-%m-%d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// JSON contract (ADR-0011): timestamps as ISO-8601 UTC strings.
+fn to_json<T: serde::Serialize>(v: &T) -> Value {
+    fn walk(v: &mut Value) {
+        match v {
+            Value::Object(map) => {
+                for (k, x) in map.iter_mut() {
+                    if matches!(k.as_str(), "at" | "waiting_since" | "expires_at")
+                        && let Some(n) = x.as_i64()
+                    {
+                        *x = Value::String(iso(n));
+                    } else {
+                        walk(x);
+                    }
+                }
+            }
+            Value::Array(items) => items.iter_mut().for_each(walk),
+            _ => {}
+        }
+    }
+    let mut v = serde_json::to_value(v).unwrap_or(Value::Null);
+    walk(&mut v);
+    v
+}
+
+fn print_json(v: &Value) {
+    println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+}
+
+/// Control characters stripped from anything printed to a terminal.
+fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .collect()
+}
+
+fn label(c: &Channel) -> String {
+    match c.kind {
+        ChannelKind::Channel => format!("#{}", c.name),
+        ChannelKind::Direct => format!("@{}", c.name),
+    }
+}
+
+/// `#name`, `@name`, an id, or a unique bare name.
+pub fn resolve_channel<'a>(snap: &'a Snapshot, target: &str) -> Result<&'a Channel> {
+    let (kind, name) = match target.chars().next() {
+        Some('#') => (Some(ChannelKind::Channel), &target[1..]),
+        Some('@') => (Some(ChannelKind::Direct), &target[1..]),
+        _ => (None, target),
+    };
+    if let Some(c) = snap.channels.iter().find(|c| c.id == target) {
+        return Ok(c);
+    }
+    let found: Vec<&Channel> = snap
+        .channels
+        .iter()
+        .filter(|c| kind.is_none_or(|k| c.kind == k) && c.name.eq_ignore_ascii_case(name))
+        .collect();
+    match found.as_slice() {
+        [one] => Ok(one),
+        [] => Err(Error::NotFound(format!(
+            "no conversation `{target}`; try `outpost chat channels`"
+        ))),
+        many => Err(Error::NotFound(format!(
+            "`{target}` is ambiguous: {}",
+            many.iter()
+                .map(|c| format!("{} ({})", label(c), c.id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ))),
+    }
+}
+
+fn body(text: Option<String>) -> Result<String> {
+    let text = match text.as_deref() {
+        Some("-") | None if !std::io::stdin().is_terminal() => {
+            let mut s = String::new();
+            std::io::stdin().read_to_string(&mut s)?;
+            s
+        }
+        Some(t) => t.to_owned(),
+        None => {
+            return Err(Error::Config(
+                "give the message as an argument, or pipe it on stdin".into(),
+            ));
+        }
+    };
+    Ok(text.trim_end_matches('\n').to_owned())
+}
+
+fn user_name<'a>(snap: &'a Snapshot, id: &'a str) -> &'a str {
+    snap.users.get(id).map(|u| u.name.as_str()).unwrap_or(id)
+}
+
+fn print_messages(snap: &Snapshot, msgs: &[Message]) {
+    for m in msgs {
+        let replies = if m.reply_count > 0 {
+            format!("  ↳ {} replies", m.reply_count)
+        } else {
+            String::new()
+        };
+        println!(
+            "{}  {}  [{}]{replies}",
+            local_time(m.at),
+            user_name(snap, &m.author_id),
+            m.id
+        );
+        for line in clean(&m.text).lines() {
+            println!("    {line}");
+        }
+        for a in &m.attachments {
+            println!("    📎 {} ({} bytes)", clean(&a.name), a.size);
+        }
+    }
+}
+
+pub async fn chat(cmd: ChatCmd, demo: bool, profile: Option<&str>, json: bool) -> Result<()> {
+    let mut src = Source::open(demo, profile).await?;
+    match cmd {
+        ChatCmd::Channels { unread } => {
+            let list: Vec<&Channel> = src
+                .snap()
+                .channels
+                .iter()
+                .filter(|c| !unread || c.unread > 0)
+                .collect();
+            if json {
+                print_json(&to_json(&list));
+            } else {
+                for c in list {
+                    let count = if c.unread > 0 {
+                        format!("{} unread", c.unread)
+                    } else {
+                        String::new()
+                    };
+                    println!("{:<28} {:<12} {}", label(c), count, c.id);
+                }
+            }
+        }
+        ChatCmd::Read {
+            target,
+            limit,
+            thread,
+        } => {
+            let channel = resolve_channel(src.snap(), &target)?.clone();
+            let mut msgs = src.messages(&channel.id, thread.as_deref()).await?;
+            let skip = msgs.len().saturating_sub(limit);
+            msgs.drain(..skip);
+            if json {
+                print_json(&to_json(&msgs));
+            } else {
+                print_messages(src.snap(), &msgs);
+            }
+        }
+        ChatCmd::Send {
+            target,
+            text,
+            thread,
+            files,
+        } => {
+            let channel = resolve_channel(src.snap(), &target)?.clone();
+            let text = body(text)?;
+            if text.is_empty() && files.is_empty() {
+                return Err(Error::Config("nothing to send".into()));
+            }
+            let events = src
+                .exec(Command::Send {
+                    channel_id: channel.id.clone(),
+                    text,
+                    thread_root: thread,
+                    files,
+                })
+                .await?;
+            let sent = events.into_iter().find_map(|e| match e {
+                Event::MessageCreated(m) => Some(m),
+                _ => None,
+            });
+            match (json, sent) {
+                (true, Some(m)) => print_json(&to_json(&m)),
+                (false, Some(m)) => eprintln!("sent to {} [{}]", label(&channel), m.id),
+                (_, None) => {
+                    return Err(Error::Server(
+                        "the server did not confirm the message".into(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn unread(demo: bool, profile: Option<&str>, json: bool) -> Result<()> {
+    let src = Source::open(demo, profile).await?;
+    let snap = src.snap();
+    let chats: Vec<&Channel> = snap.channels.iter().filter(|c| c.unread > 0).collect();
+    let tickets: Vec<&Ticket> = snap
+        .tickets
+        .iter()
+        .filter(|t| t.unread && t.status != TicketStatus::Closed)
+        .collect();
+    if json {
+        print_json(&json!({
+            "chat": to_json(&chats),
+            "desk": to_json(&tickets.iter().map(|t| json!({"id": t.id, "subject": t.subject, "customer": t.customer})).collect::<Vec<_>>()),
+            "total": chats.iter().map(|c| c.unread as usize).sum::<usize>() + tickets.len(),
+        }));
+        return Ok(());
+    }
+    if chats.is_empty() && tickets.is_empty() {
+        println!("Nothing unread.");
+    }
+    for c in chats {
+        let mention = if c.mentions > 0 {
+            format!(" ({} mentions)", c.mentions)
+        } else {
+            String::new()
+        };
+        println!("{:<28} {}{mention}", label(c), c.unread);
+    }
+    for t in tickets {
+        println!(
+            "desk: {}  {}  [{}]",
+            clean(&t.customer),
+            clean(&t.subject),
+            t.id
+        );
+    }
+    Ok(())
+}
+
+fn status_name(s: TicketStatus) -> &'static str {
+    match s {
+        TicketStatus::Open => "open",
+        TicketStatus::Snoozed => "snoozed",
+        TicketStatus::Closed => "closed",
+    }
+}
+
+fn parse_status(s: &str) -> Result<TicketStatus> {
+    match s {
+        "open" => Ok(TicketStatus::Open),
+        "snoozed" => Ok(TicketStatus::Snoozed),
+        "closed" => Ok(TicketStatus::Closed),
+        other => Err(Error::Config(format!(
+            "unknown status `{other}` (open, snoozed, closed)"
+        ))),
+    }
+}
+
+fn waited(since: i64) -> String {
+    let s = (now() - since).max(0);
+    match s {
+        0..3600 => format!("{}m", s / 60),
+        3600..86_400 => format!("{}h {}m", s / 3600, s % 3600 / 60),
+        _ => format!("{}d", s / 86_400),
+    }
+}
+
+pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -> Result<()> {
+    let mut src = Source::open(demo, profile).await?;
+    let find = |snap: &Snapshot, id: &str| -> Result<Ticket> {
+        snap.tickets
+            .iter()
+            .find(|t| t.id == id)
+            .cloned()
+            .ok_or_else(|| Error::NotFound(format!("no help desk conversation `{id}`")))
+    };
+    match cmd {
+        DeskCmd::List { status } => {
+            let wanted = if status == "all" {
+                None
+            } else {
+                Some(parse_status(&status)?)
+            };
+            let mut list: Vec<&Ticket> = src
+                .snap()
+                .tickets
+                .iter()
+                .filter(|t| wanted.is_none_or(|w| t.status == w))
+                .collect();
+            list.sort_by_key(|t| t.waiting_since);
+            if json {
+                print_json(&to_json(&list));
+            } else {
+                for t in list {
+                    let who = t
+                        .assignee
+                        .as_deref()
+                        .map(|a| user_name(src.snap(), a).to_owned())
+                        .unwrap_or_else(|| "—".into());
+                    let dot = if t.unread { "●" } else { " " };
+                    println!(
+                        "{dot} {:<8} {:<8} {:<24} {:<40} {:<12} {}",
+                        waited(t.waiting_since),
+                        status_name(t.status),
+                        clean(&t.customer),
+                        clean(&t.subject),
+                        who,
+                        t.id
+                    );
+                }
+            }
+        }
+        DeskCmd::Read { id } => {
+            let mut t = find(src.snap(), &id)?;
+            if t.messages.is_empty()
+                && let Some(Event::TicketUpdated(full)) = src
+                    .exec(Command::LoadTicket {
+                        ticket_id: id.clone(),
+                    })
+                    .await?
+                    .into_iter()
+                    .next()
+            {
+                t = full;
+            }
+            if json {
+                print_json(&to_json(&t));
+            } else {
+                println!(
+                    "{} · {} · {} · {}",
+                    clean(&t.subject),
+                    clean(&t.customer),
+                    t.inbox,
+                    status_name(t.status)
+                );
+                for m in &t.messages {
+                    let note = if m.note { "  (internal note)" } else { "" };
+                    println!("\n{}  {}{note}", local_time(m.at), clean(&m.from));
+                    for line in clean(&m.body).lines() {
+                        println!("    {line}");
+                    }
+                }
+            }
+        }
+        DeskCmd::Set { id, status, assign } => {
+            find(src.snap(), &id)?;
+            if status.is_none() && assign.is_none() {
+                return Err(Error::Config(
+                    "nothing to change; use --status and/or --assign".into(),
+                ));
+            }
+            let mut last = None;
+            if let Some(s) = status {
+                let status = parse_status(&s)?;
+                last = src
+                    .exec(Command::SetTicketStatus {
+                        ticket_id: id.clone(),
+                        status,
+                    })
+                    .await?
+                    .into_iter()
+                    .last();
+            }
+            if let Some(who) = assign {
+                let user_id = if who == "me" {
+                    src.snap().me.clone()
+                } else {
+                    who
+                };
+                last = src
+                    .exec(Command::AssignTicket {
+                        ticket_id: id.clone(),
+                        user_id,
+                    })
+                    .await?
+                    .into_iter()
+                    .last()
+                    .or(last);
+            }
+            match last {
+                Some(Event::TicketUpdated(t)) if json => print_json(&to_json(&t)),
+                Some(Event::TicketUpdated(t)) => eprintln!("{} is {}", t.id, status_name(t.status)),
+                _ => eprintln!("updated {id}"),
+            }
+        }
+    }
+    Ok(())
+}
+
+pub async fn search(
+    query: String,
+    desk: bool,
+    demo: bool,
+    profile: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    let src = Source::open(demo, profile).await?;
+    let found: Vec<Message> = match &src {
+        Source::Demo(s) => {
+            let q = query.to_lowercase();
+            s.messages
+                .values()
+                .flatten()
+                .filter(|m| m.text.to_lowercase().contains(&q))
+                .cloned()
+                .collect()
+        }
+        Source::Live(l) => l.search(&query, desk).await?,
+    };
+    if json {
+        print_json(&to_json(&found));
+        return Ok(());
+    }
+    let snap = src.snap();
+    for m in &found {
+        let place = snap
+            .channels
+            .iter()
+            .find(|c| c.id == m.channel_id)
+            .map(label)
+            .unwrap_or_else(|| m.channel_id.clone());
+        println!(
+            "{}  {:<20} {:<12} {}",
+            local_time(m.at),
+            place,
+            user_name(snap, &m.author_id),
+            clean(&m.text).replace('\n', " ")
+        );
+    }
+    if found.is_empty() {
+        eprintln!("No messages match.");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_targets() {
+        let snap = demo::snapshot(1_000_000);
+        assert_eq!(resolve_channel(&snap, "#backend").unwrap().id, "backend");
+        assert_eq!(resolve_channel(&snap, "@anna").unwrap().id, "dm-anna");
+        assert_eq!(resolve_channel(&snap, "dm-piotr").unwrap().id, "dm-piotr");
+        assert_eq!(
+            resolve_channel(&snap, "support-team").unwrap().id,
+            "support"
+        );
+        let err = resolve_channel(&snap, "#nope").unwrap_err();
+        assert_eq!(err.exit_code(), 4);
+    }
+
+    #[test]
+    fn json_timestamps_are_iso() {
+        let v = to_json(&json!({"at": 0, "nested": [{"waiting_since": 86_400}], "count": 5}));
+        assert_eq!(v["at"], "1970-01-01T00:00:00Z");
+        assert_eq!(v["nested"][0]["waiting_since"], "1970-01-02T00:00:00Z");
+        assert_eq!(v["count"], 5);
+    }
+}

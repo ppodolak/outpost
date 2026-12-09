@@ -61,7 +61,7 @@ Started early on demo data (ADR-0014), so the UI can be built and tested before 
 | Markdown renderer (ADR-0009): inline styles, lists, quotes, tables, task lists, links with visible targets, highlighted code blocks, safe emoji widths, email quote collapsing | done; HTML email to text waits for live data |
 | Live backend: 22 typed operations (schema from Inbox's SDL, ADR-0016), socket events decoded onto `Event`, commands as mutations, reconnect resync, start from cache, async attachment downloads | done; tested against a fake Inbox, not yet against a real one (P1, P2) |
 | SQLite cache (ADR-0006): snapshot, write-through events, drafts per conversation, FTS search (`/`), retention, rebuild keeping drafts | done; outbox waits for live sends |
-| Commands: `chat channels`, `chat read`, `unread` | todo |
+| Commands: `chat channels/read/send`, `unread`, `desk list/read/set`, `search`, with `--json`, `--demo` and ADR-0011 exit codes | done; `chat react/edit/delete/pin`, `desk reply/note/forward/send` follow with M3/M4 |
 
 Accept: start shows cached data in < 200 ms then syncs; a message sent from
 the web app appears live; kill network → status shows offline/stale → restore

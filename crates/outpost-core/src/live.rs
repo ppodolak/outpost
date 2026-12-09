@@ -566,7 +566,8 @@ impl Live {
         Ok(vec![Event::TicketUpdated(t)])
     }
 
-    async fn handle(&mut self, cmd: Command) -> Result<Vec<Event>> {
+    /// Runs one command against the server and returns what changed.
+    pub async fn handle(&mut self, cmd: Command) -> Result<Vec<Event>> {
         match cmd {
             Command::LoadChannel { channel_id } => {
                 let mut messages: Vec<Message> = self
@@ -771,6 +772,41 @@ impl Live {
                 }])
             }
         }
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.state
+    }
+
+    /// A page of a channel's history, or of one thread with `thread`.
+    pub async fn messages(&self, channel_id: &str, thread: Option<&str>) -> Result<Vec<Message>> {
+        let mut out: Vec<Message> = self
+            .history(channel_id, thread.map(str::to_owned))
+            .await?
+            .iter()
+            .map(|m| message(m, channel_id, &self.me))
+            .collect();
+        out.sort_by_key(|m| m.at);
+        Ok(out)
+    }
+
+    /// Server-side search in Team Chat or (with `desk`) the help desk.
+    pub async fn search(&self, query: &str, desk: bool) -> Result<Vec<Message>> {
+        let data = self
+            .api
+            .run::<ops::SearchMessages>(ops::search_messages::Variables {
+                search_query: Some(query.to_owned()),
+                msg_type: if desk { "helpdesk" } else { "teamchat" }.to_owned(),
+                page: Some(1),
+                per_page: Some(50),
+            })
+            .await?;
+        Ok(ok(&data, "searchMessages")?["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|m| message(m, &s(&m["conversation"]["_id"]), &self.me))
+            .collect())
     }
 
     fn find(&self, channel_id: &str, message_id: &str) -> Option<&Message> {

@@ -1,3 +1,4 @@
+mod cli;
 mod tui;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -15,15 +16,37 @@ struct Cli {
     /// Profile from config.toml (overrides OUTPOST_PROFILE and default_profile).
     #[arg(long, global = true)]
     profile: Option<String>,
-    /// Run the full-screen client on built-in demo data (no account needed).
-    #[arg(long)]
+    /// Use built-in demo data instead of an account (TUI and commands).
+    #[arg(long, global = true)]
     demo: bool,
+    /// Machine-readable output for commands (ADR-0011).
+    #[arg(long, global = true)]
+    json: bool,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
 
 #[derive(Subcommand)]
 enum Cmd {
+    /// Team Chat: channels, reading, sending.
+    Chat {
+        #[command(subcommand)]
+        cmd: cli::ChatCmd,
+    },
+    /// Help desk: list, read, change status or assignee.
+    Desk {
+        #[command(subcommand)]
+        cmd: cli::DeskCmd,
+    },
+    /// Unread conversations across chat and desk.
+    Unread,
+    /// Search messages (Team Chat by default).
+    Search {
+        query: String,
+        /// Search the help desk instead.
+        #[arg(long)]
+        desk: bool,
+    },
     /// Sign in through the browser, or with a device code.
     Login {
         /// Use the device-code flow (for SSH and headless machines).
@@ -107,7 +130,12 @@ async fn run(cli: Cli) -> Result<()> {
         }
         return tui::run_live(resolve(profile)?).await;
     };
+    let (demo, json) = (cli.demo, cli.json);
     match cmd {
+        Cmd::Chat { cmd } => cli::chat(cmd, demo, profile, json).await,
+        Cmd::Desk { cmd } => cli::desk(cmd, demo, profile, json).await,
+        Cmd::Unread => cli::unread(demo, profile, json).await,
+        Cmd::Search { query, desk } => cli::search(query, desk, demo, profile, json).await,
         Cmd::Login {
             device,
             reset_secret,

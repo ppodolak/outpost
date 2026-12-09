@@ -17,7 +17,7 @@ use crate::model::*;
 use crate::{Error, Result, paths};
 
 /// Bump when the schema below changes; older files are rebuilt.
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

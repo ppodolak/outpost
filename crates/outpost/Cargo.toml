@@ -13,6 +13,7 @@ path = "src/main.rs"
 outpost-core.workspace = true
 anyhow.workspace = true
 tokio.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3.34"

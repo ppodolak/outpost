@@ -2088,6 +2088,7 @@ dependencies = [
  "pulldown-cmark",
  "ratatui",
  "ratatui-image",
+ "serde",
  "serde_json",
  "syntect",
  "tokio",

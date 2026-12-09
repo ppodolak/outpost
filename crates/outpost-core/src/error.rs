@@ -14,6 +14,9 @@ pub enum Error {
     Network(String),
     #[error("{0}")]
     Config(String),
+    /// Unknown or ambiguous target (channel, ticket, message).
+    #[error("{0}")]
+    NotFound(String),
     #[error("server error: {0}")]
     Server(String),
     #[error(transparent)]
@@ -33,6 +36,7 @@ impl Error {
         match self {
             Error::NotSignedIn(_) | Error::InvalidClient => 3,
             Error::Network(_) => 6,
+            Error::NotFound(_) => 4,
             Error::Config(_) | Error::Server(_) | Error::Other(_) => 1,
         }
     }
