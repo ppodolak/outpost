@@ -2,6 +2,7 @@
 //! keys and backend events go in, backend commands come out.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
@@ -23,6 +24,44 @@ pub enum Mode {
     Help,
     Search,
     Results,
+    /// Choosing one of several attachments.
+    Attach,
+    Viewer,
+    Preview,
+}
+
+/// Work the run loop does for the UI: file I/O and external programs.
+#[derive(Debug, Clone)]
+pub enum MediaRequest {
+    Save(Attachment),
+    OpenExternal(Attachment),
+    Preview(Attachment),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachAction {
+    Open,
+    Save,
+}
+
+pub struct Viewer {
+    pub items: Vec<Attachment>,
+    pub index: usize,
+    pub paused: bool,
+}
+
+pub struct Preview {
+    pub title: String,
+    pub lang: String,
+    pub text: String,
+    pub scroll: usize,
+}
+
+/// Largest upload the client accepts (ADR-0015).
+pub const MAX_UPLOAD: u64 = 25 * 1024 * 1024;
+
+pub fn is_text_like(a: &Attachment) -> bool {
+    a.mime.starts_with("text/") || a.mime == "application/json"
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +111,12 @@ pub struct App {
     pub search_request: Option<String>,
     pub results: Vec<Message>,
     pub results_sel: usize,
+    pub pending_files: Vec<PathBuf>,
+    pub attach_action: AttachAction,
+    pub attach_sel: usize,
+    pub viewer: Option<Viewer>,
+    pub preview: Option<Preview>,
+    pub media_requests: Vec<MediaRequest>,
 }
 
 impl App {
@@ -105,6 +150,12 @@ impl App {
             search_request: None,
             results: Vec::new(),
             results_sel: 0,
+            pending_files: Vec::new(),
+            attach_action: AttachAction::Open,
+            attach_sel: 0,
+            viewer: None,
+            preview: None,
+            media_requests: Vec::new(),
         };
         app.sort_tickets();
         app.msg_sel = app.top_level().len().saturating_sub(1);
@@ -331,6 +382,9 @@ impl App {
     fn dispatch_key(&mut self, key: KeyEvent) -> Vec<Command> {
         match self.mode {
             Mode::Search => self.on_search_key(key),
+            Mode::Attach => self.on_attach_key(key),
+            Mode::Viewer => self.on_viewer_key(key),
+            Mode::Preview => self.on_preview_key(key),
             Mode::Results => self.on_results_key(key),
             Mode::Normal => self.on_normal_key(key),
             Mode::Insert => self.on_insert_key(key),
@@ -392,6 +446,207 @@ impl App {
             KeyCode::Char('u') if ctrl => self.composer.clear(),
             KeyCode::Char('c') if ctrl => self.mode = Mode::Normal,
             KeyCode::Char(c) if !ctrl => self.composer.push(c),
+            _ => {}
+        }
+        vec![]
+    }
+
+    /// Bracketed paste. A dropped file arrives as its path: attach it.
+    pub fn on_paste(&mut self, text: &str) {
+        let trimmed = text.trim().trim_matches(|c| c == '\'' || c == '"');
+        let unescaped = trimmed.replace("\\ ", " ");
+        let path = PathBuf::from(&unescaped);
+        if self.tab == Tab::Chat
+            && !unescaped.contains('\n')
+            && path.is_absolute()
+            && path.is_file()
+        {
+            self.attach_file(&unescaped);
+            if self.focus == Focus::Sidebar {
+                self.focus = Focus::Messages;
+            }
+            self.mode = Mode::Insert;
+            return;
+        }
+        if self.mode == Mode::Insert {
+            self.composer.push_str(&text.replace('\r', ""));
+        }
+    }
+
+    fn attach_file(&mut self, raw: &str) {
+        let expanded = match raw.strip_prefix("~/") {
+            Some(rest) => std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_default()
+                .join(rest),
+            None => PathBuf::from(raw),
+        };
+        let msg = match std::fs::metadata(&expanded) {
+            Ok(m) if !m.is_file() => format!("not a file: {raw}"),
+            Ok(m) if m.len() > MAX_UPLOAD => format!("{raw} is larger than 25 MB"),
+            Ok(_) if self.pending_files.len() >= 15 => "at most 15 files per message".to_owned(),
+            Ok(_) => {
+                let name = expanded
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.pending_files.push(expanded);
+                format!("attached {name} — enter sends, :detach removes all")
+            }
+            Err(e) => format!("{raw}: {e}"),
+        };
+        self.flash = Some((msg, Instant::now()));
+    }
+
+    /// Attachments of the selected message.
+    fn selected_attachments(&self) -> Vec<Attachment> {
+        self.selected_message()
+            .map(|m| m.attachments.clone())
+            .unwrap_or_default()
+    }
+
+    fn attachment_action(&mut self, action: AttachAction) {
+        if self.tab != Tab::Chat || self.focus == Focus::Sidebar {
+            return;
+        }
+        let atts = self.selected_attachments();
+        match atts.len() {
+            0 => {
+                self.flash = Some(("this message has no attachments".into(), Instant::now()));
+            }
+            1 => self.act_on(atts[0].clone(), action),
+            _ => {
+                self.attach_action = action;
+                self.attach_sel = 0;
+                self.mode = Mode::Attach;
+            }
+        }
+    }
+
+    fn act_on(&mut self, a: Attachment, action: AttachAction) {
+        match action {
+            AttachAction::Save => self.media_requests.push(MediaRequest::Save(a)),
+            AttachAction::Open if a.mime.starts_with("image/") => {
+                // All images of the conversation, so n/p can step through them.
+                let channel = self
+                    .current_channel()
+                    .map(|c| c.id.clone())
+                    .unwrap_or_default();
+                let items: Vec<Attachment> = self
+                    .data
+                    .messages
+                    .get(&channel)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|m| {
+                        m.attachments
+                            .iter()
+                            .filter(|x| x.mime.starts_with("image/"))
+                            .cloned()
+                    })
+                    .collect();
+                let index = items.iter().position(|x| x.id == a.id).unwrap_or(0);
+                self.viewer = Some(Viewer {
+                    items,
+                    index,
+                    paused: false,
+                });
+                self.mode = Mode::Viewer;
+            }
+            AttachAction::Open if is_text_like(&a) && a.size <= 1024 * 1024 => {
+                self.media_requests.push(MediaRequest::Preview(a))
+            }
+            AttachAction::Open => self.media_requests.push(MediaRequest::OpenExternal(a)),
+        }
+    }
+
+    pub fn set_preview(&mut self, title: String, lang: String, text: String) {
+        self.preview = Some(Preview {
+            title,
+            lang,
+            text,
+            scroll: 0,
+        });
+        self.mode = Mode::Preview;
+    }
+
+    fn on_attach_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        let atts = self.selected_attachments();
+        let pick = match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.mode = Mode::Normal;
+                None
+            }
+            KeyCode::Char(c @ '1'..='9') => Some(c as usize - '1' as usize),
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.attach_sel = (self.attach_sel + 1).min(atts.len().saturating_sub(1));
+                None
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.attach_sel = self.attach_sel.saturating_sub(1);
+                None
+            }
+            KeyCode::Enter => Some(self.attach_sel),
+            _ => None,
+        };
+        if let Some(a) = pick.and_then(|i| atts.get(i).cloned()) {
+            self.mode = Mode::Normal;
+            self.act_on(a, self.attach_action);
+        }
+        vec![]
+    }
+
+    fn on_viewer_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        let Some(v) = self.viewer.as_mut() else {
+            self.mode = Mode::Normal;
+            return vec![];
+        };
+        let n = v.items.len();
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.viewer = None;
+                self.mode = Mode::Normal;
+            }
+            KeyCode::Char('n') | KeyCode::Char('l') | KeyCode::Right if n > 0 => {
+                v.index = (v.index + 1) % n
+            }
+            KeyCode::Char('p') | KeyCode::Char('h') | KeyCode::Left if n > 0 => {
+                v.index = (v.index + n - 1) % n
+            }
+            KeyCode::Char(' ') => v.paused = !v.paused,
+            KeyCode::Char('D') => {
+                if let Some(a) = v.items.get(v.index).cloned() {
+                    self.media_requests.push(MediaRequest::Save(a));
+                }
+            }
+            KeyCode::Char('O') => {
+                if let Some(a) = v.items.get(v.index).cloned() {
+                    self.media_requests.push(MediaRequest::OpenExternal(a));
+                }
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn on_preview_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        let Some(p) = self.preview.as_mut() else {
+            self.mode = Mode::Normal;
+            return vec![];
+        };
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let max = p.text.lines().count().saturating_sub(1);
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.preview = None;
+                self.mode = Mode::Normal;
+            }
+            KeyCode::Char('d') if ctrl => p.scroll = (p.scroll + 15).min(max),
+            KeyCode::Char('u') if ctrl => p.scroll = p.scroll.saturating_sub(15),
+            KeyCode::Char('j') | KeyCode::Down => p.scroll = (p.scroll + 1).min(max),
+            KeyCode::Char('k') | KeyCode::Up => p.scroll = p.scroll.saturating_sub(1),
+            KeyCode::Char('g') => p.scroll = 0,
+            KeyCode::Char('G') => p.scroll = max,
             _ => {}
         }
         vec![]
@@ -525,6 +780,23 @@ impl App {
                 return self.apply(Action::SetPresence(p));
             }
             (Some("help" | "h"), _) => self.mode = Mode::Help,
+            (Some("attach" | "a"), Some(_)) => {
+                let path = line
+                    .split_once(char::is_whitespace)
+                    .map(|(_, p)| p.trim())
+                    .unwrap_or("");
+                self.attach_file(path);
+                if self.tab == Tab::Chat {
+                    if self.focus == Focus::Sidebar {
+                        self.focus = Focus::Messages;
+                    }
+                    self.mode = Mode::Insert;
+                }
+            }
+            (Some("detach"), _) => {
+                self.pending_files.clear();
+                return self.say("attachments removed".into());
+            }
             (None, _) => {}
             (Some(other), _) => return self.say(format!("unknown command `{other}`")),
         }
@@ -599,6 +871,8 @@ impl App {
                 self.mode = Mode::Palette;
             }
             Action::Help => self.mode = Mode::Help,
+            Action::OpenAttachment => self.attachment_action(AttachAction::Open),
+            Action::SaveAttachment => self.attachment_action(AttachAction::Save),
             Action::Search => {
                 self.search_query.clear();
                 self.mode = Mode::Search;
@@ -853,7 +1127,7 @@ impl App {
         let Some(c) = self.current_channel() else {
             return vec![];
         };
-        if text.is_empty() {
+        if text.is_empty() && self.pending_files.is_empty() {
             return vec![];
         }
         let thread_root = if self.focus == Focus::Thread {
@@ -865,6 +1139,7 @@ impl App {
             channel_id: c.id.clone(),
             text,
             thread_root,
+            files: std::mem::take(&mut self.pending_files),
         };
         self.composer.clear();
         if self.focus != Focus::Thread {
@@ -1056,7 +1331,8 @@ mod tests {
             vec![Command::Send {
                 channel_id: "backend".into(),
                 text: "hello".into(),
-                thread_root: None
+                thread_root: None,
+                files: vec![],
             }]
         );
         assert!(a.composer.is_empty());
@@ -1192,6 +1468,45 @@ mod tests {
         a.set_results(vec![hit]);
         a.on_key(code(KeyCode::Enter));
         assert_eq!(a.thread.as_deref(), Some("b4"));
+    }
+
+    #[test]
+    fn open_image_starts_viewer_and_save_requests_io() {
+        let mut a = app();
+        a.msg_sel = a.top_level().iter().position(|m| m.id == "b7").unwrap();
+        typed(&mut a, "o");
+        assert_eq!(a.mode, Mode::Attach);
+        typed(&mut a, "1");
+        assert_eq!(a.mode, Mode::Viewer);
+        assert_eq!(
+            a.viewer.as_ref().unwrap().items[0].name,
+            "reconnects-before-after.png"
+        );
+        typed(&mut a, "D");
+        assert!(matches!(&a.media_requests[..], [MediaRequest::Save(x)] if x.id == "a1"));
+        a.on_key(code(KeyCode::Esc));
+        a.media_requests.clear();
+        typed(&mut a, "o2");
+        assert!(matches!(&a.media_requests[..], [MediaRequest::Preview(x)] if x.id == "a2"));
+    }
+
+    #[test]
+    fn dropped_file_is_attached_and_sent() {
+        let dir = std::env::temp_dir().join(format!("outpost-drop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, "hi").unwrap();
+        let mut a = app();
+        a.on_paste(&format!("'{}'", file.display()));
+        assert_eq!(a.mode, Mode::Insert);
+        assert_eq!(a.pending_files, vec![file.clone()]);
+        let cmds = a.on_key(code(KeyCode::Enter));
+        assert!(matches!(&cmds[0], Command::Send { files, .. } if files == &vec![file.clone()]));
+        assert!(a.pending_files.is_empty());
+        // Plain text pastes into the composer.
+        a.on_paste("not a path\nsecond");
+        assert_eq!(a.composer, "not a path\nsecond");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

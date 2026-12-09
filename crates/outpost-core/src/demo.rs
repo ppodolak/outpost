@@ -163,7 +163,7 @@ pub fn snapshot(now: i64) -> Snapshot {
     r2.thread_root = Some("b4".into());
     backend.extend([r1, r2]);
 
-    let messages = [
+    let mut messages: std::collections::BTreeMap<Id, Vec<Message>> = [
         ("backend".to_owned(), backend),
         (
             "general".to_owned(),
@@ -239,6 +239,17 @@ pub fn snapshot(now: i64) -> Snapshot {
     ]
     .into_iter()
     .collect();
+    if let Some(m) = messages
+        .get_mut("general")
+        .and_then(|l| l.iter_mut().find(|m| m.id == "g2"))
+    {
+        m.attachments = vec![Attachment {
+            id: "a3".into(),
+            name: "party.gif".into(),
+            size: 52_000,
+            mime: "image/gif".into(),
+        }];
+    }
 
     let ticket = |id: &str,
                   customer: &str,
@@ -431,9 +442,26 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
             channel_id,
             text,
             thread_root,
+            files,
         } => {
             let mut m = msg(&id(), &channel_id, &state.me, now(), &text);
             m.thread_root = thread_root.clone();
+            // Demo uploads point at the local file; the media layer reads it from there.
+            m.attachments = files
+                .iter()
+                .map(|path| {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    Attachment {
+                        id: format!("file:{}", path.display()),
+                        size: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+                        mime: mime_for(&name).into(),
+                        name,
+                    }
+                })
+                .collect();
             let list = state.messages.entry(channel_id).or_default();
             let mut out = vec![];
             if let Some(root) = thread_root.and_then(|r| list.iter_mut().find(|x| x.id == r)) {
@@ -548,6 +576,7 @@ mod tests {
                 channel_id: "backend".into(),
                 text: "ok".into(),
                 thread_root: Some("b4".into()),
+                files: vec![],
             },
             &mut ids(),
         );

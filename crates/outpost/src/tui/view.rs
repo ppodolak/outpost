@@ -12,6 +12,15 @@ use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::app::{App, Focus, Mode, REACTIONS};
+use super::media::Media;
+use ratatui_image::StatefulImage;
+
+/// Fixed thumbnail box, so scrolling does not jump when images load (ADR-0015).
+const THUMB_ROWS: u16 = 8;
+const THUMB_COLS: u16 = 40;
+
+/// Where a thumbnail goes: the first reserved line and the attachment.
+type Slot = (usize, Attachment);
 use super::keymap::{BINDINGS, Tab};
 
 const GROUP_GAP_SECS: i64 = 5 * 60;
@@ -168,7 +177,7 @@ fn pad(s: &str, width: usize) -> String {
     t + &" ".repeat(fill)
 }
 
-pub fn draw(f: &mut Frame, app: &App) {
+pub fn draw(f: &mut Frame, app: &App, media: &mut Media) {
     let [top, body, status] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
@@ -178,7 +187,7 @@ pub fn draw(f: &mut Frame, app: &App) {
     draw_tabs(f, app, top);
     match app.tab {
         Tab::Activity => draw_activity(f, app, body),
-        Tab::Chat => draw_chat(f, app, body),
+        Tab::Chat => draw_chat(f, app, body, media),
         Tab::Desk => draw_desk(f, app, body),
     }
     draw_status(f, app, status);
@@ -187,6 +196,9 @@ pub fn draw(f: &mut Frame, app: &App) {
         Mode::Help => draw_help(f, app),
         Mode::React => draw_react(f, app, body),
         Mode::Results => draw_results(f, app),
+        Mode::Viewer => draw_viewer(f, app, media),
+        Mode::Preview => draw_preview(f, app),
+        Mode::Attach => draw_attach(f, app, body),
         _ => {}
     }
     draw_which_key(f, app, body);
@@ -243,9 +255,11 @@ fn presence_dot(p: Presence) -> (&'static str, Style) {
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let (mode, color) = match app.mode {
-        Mode::Normal | Mode::Help | Mode::Palette | Mode::React | Mode::Results => {
+        Mode::Normal | Mode::Help | Mode::Palette | Mode::React | Mode::Results | Mode::Attach => {
             ("NORMAL", ACCENT)
         }
+        Mode::Viewer => ("VIEW", Color::Magenta),
+        Mode::Preview => ("PREVIEW", Color::Magenta),
         Mode::Search => ("SEARCH", Color::Yellow),
         Mode::Insert => ("INSERT", Color::Green),
         Mode::Command => ("COMMAND", Color::Yellow),
@@ -374,7 +388,7 @@ fn scroll_for(selected: usize, total: usize, height: usize) -> usize {
 
 // ---- Chat -----------------------------------------------------------------
 
-fn draw_chat(f: &mut Frame, app: &App, area: Rect) {
+fn draw_chat(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     let sidebar_w = if area.width < 70 { 0 } else { 24 };
     let [side, rest] =
         Layout::horizontal([Constraint::Length(sidebar_w), Constraint::Min(20)]).areas(area);
@@ -391,10 +405,10 @@ fn draw_chat(f: &mut Frame, app: &App, area: Rect) {
         (rest, None)
     };
     if main.width > 0 {
-        draw_channel(f, app, main);
+        draw_channel(f, app, main, media);
     }
     if let Some(t) = thread {
-        draw_thread(f, app, t);
+        draw_thread(f, app, t, media);
     }
 }
 
@@ -475,7 +489,9 @@ fn message_lines(
     width: usize,
     selected: Option<usize>,
     in_thread: bool,
-) -> (Vec<Line<'static>>, Vec<(usize, usize)>) {
+    images: bool,
+) -> (Vec<Line<'static>>, Vec<(usize, usize)>, Vec<Slot>) {
+    let mut slots = Vec::new();
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut ranges = Vec::new();
     let me_tag = format!("@{}", app.user_name(&app.data.me));
@@ -534,7 +550,19 @@ fn message_lines(
                     fg(ACCENT),
                 ),
                 Span::styled(format!(" · {}", human_size(a.size)), dim()),
+                Span::styled(
+                    if a.mime == "image/gif" {
+                        " · GIF ▶"
+                    } else {
+                        ""
+                    },
+                    fg(Color::Magenta),
+                ),
             ]));
+            if images && a.mime.starts_with("image/") {
+                slots.push((lines.len(), a.clone()));
+                lines.extend(std::iter::repeat_n(Line::raw(""), THUMB_ROWS as usize));
+            }
         }
         let mut meta = vec![Span::raw("  ")];
         for r in &m.reactions {
@@ -574,7 +602,7 @@ fn message_lines(
         ranges.push((first, lines.len()));
         prev = Some(m);
     }
-    (lines, ranges)
+    (lines, ranges, slots)
 }
 
 /// Bottom-anchored scroll that keeps the selected message visible.
@@ -590,6 +618,8 @@ fn render_bottom_anchored(
     mut lines: Vec<Line<'static>>,
     area: Rect,
     selected: Option<(usize, usize)>,
+    slots: &[Slot],
+    media: &mut Media,
 ) {
     let height = area.height as usize;
     let pad = height.saturating_sub(lines.len());
@@ -597,6 +627,25 @@ fn render_bottom_anchored(
     let selected = selected.map(|(s, e)| (s + pad, e + pad));
     let offset = message_scroll(lines.len(), height, selected);
     f.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), area);
+    // Thumbnails only when fully visible: graphics protocols cannot clip half an image.
+    for (line, a) in slots {
+        let Some(y) = (line + pad).checked_sub(offset) else {
+            continue;
+        };
+        if y + THUMB_ROWS as usize > height {
+            continue;
+        }
+        let rect = Rect {
+            x: area.x + 3,
+            y: area.y + y as u16,
+            width: THUMB_COLS.min(area.width.saturating_sub(4)),
+            height: THUMB_ROWS,
+        };
+        match media.thumb(a) {
+            Some(state) => f.render_stateful_widget(StatefulImage::default(), rect, state),
+            None => f.render_widget(Line::styled("image unavailable · o to open", dim()), rect),
+        }
+    }
 }
 
 fn composer_height(app: &App, width: usize) -> u16 {
@@ -644,7 +693,7 @@ fn draw_composer(f: &mut Frame, app: &App, area: Rect, placeholder: String, acti
     f.render_widget(Paragraph::new(lines).scroll((skip as u16, 0)), inner);
 }
 
-fn draw_channel(f: &mut Frame, app: &App, area: Rect) {
+fn draw_channel(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     let Some(c) = app.current_channel() else {
         return;
     };
@@ -668,19 +717,20 @@ fn draw_channel(f: &mut Frame, app: &App, area: Rect) {
 
     let msgs = app.top_level();
     let selected = (app.focus != Focus::Sidebar).then_some(app.msg_sel);
-    let (lines, ranges) = message_lines(
+    let (lines, ranges, slots) = message_lines(
         app,
         &msgs,
         msgs_area.width as usize,
         selected.filter(|_| focused || !app.follow),
         false,
+        media.enabled(),
     );
     let sel_range = if app.follow {
         None
     } else {
         ranges.get(app.msg_sel).copied()
     };
-    render_bottom_anchored(f, lines, msgs_area, sel_range);
+    render_bottom_anchored(f, lines, msgs_area, sel_range, &slots, media);
 
     draw_typing(f, app, &c.id, typing_area);
     let placeholder = match c.kind {
@@ -691,6 +741,20 @@ fn draw_channel(f: &mut Frame, app: &App, area: Rect) {
 }
 
 fn draw_typing(f: &mut Frame, app: &App, channel_id: &str, area: Rect) {
+    if !app.pending_files.is_empty() {
+        let names: Vec<String> = app
+            .pending_files
+            .iter()
+            .filter_map(|p| p.file_name())
+            .map(|n| clean(&n.to_string_lossy()))
+            .collect();
+        let text = format!(" 📎 {}  (:detach removes)", names.join(", "));
+        f.render_widget(
+            Line::styled(truncate(&text, area.width as usize), fg(ACCENT)),
+            area,
+        );
+        return;
+    }
     let who = app.typing_in(channel_id);
     let text = match who.as_slice() {
         [] => return,
@@ -704,7 +768,7 @@ fn draw_typing(f: &mut Frame, app: &App, channel_id: &str, area: Rect) {
     );
 }
 
-fn draw_thread(f: &mut Frame, app: &App, area: Rect) {
+fn draw_thread(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     let focused = app.focus == Focus::Thread;
     let block = panel(
         Line::from(vec![
@@ -719,14 +783,18 @@ fn draw_thread(f: &mut Frame, app: &App, area: Rect) {
     let [msgs_area, composer_area] =
         Layout::vertical([Constraint::Min(1), Constraint::Length(ch)]).areas(inner);
     let msgs = app.thread_messages();
-    let (mut lines, ranges) = message_lines(
+    let (mut lines, ranges, mut slots) = message_lines(
         app,
         &msgs,
         msgs_area.width as usize,
         focused.then_some(app.thread_sel),
         true,
+        media.enabled(),
     );
     if let Some(&(_, root_end)) = ranges.first() {
+        for (line, _) in slots.iter_mut().filter(|(l, _)| *l >= root_end) {
+            *line += 1;
+        }
         let n = msgs.len().saturating_sub(1);
         let label = format!(" {n} {} ", if n == 1 { "reply" } else { "replies" });
         let w = msgs_area.width as usize;
@@ -746,7 +814,7 @@ fn draw_thread(f: &mut Frame, app: &App, area: Rect) {
             (s + 1, e + 1)
         }
     });
-    render_bottom_anchored(f, lines, msgs_area, sel.filter(|_| focused));
+    render_bottom_anchored(f, lines, msgs_area, sel.filter(|_| focused), &slots, media);
     draw_composer(
         f,
         app,
@@ -1001,6 +1069,143 @@ fn draw_help(f: &mut Frame, _app: &App) {
     f.render_widget(Paragraph::new(lines), inner);
 }
 
+fn draw_viewer(f: &mut Frame, app: &App, media: &mut Media) {
+    let Some(v) = app.viewer.as_ref() else { return };
+    let area = f.area().inner(ratatui::layout::Margin {
+        horizontal: 2,
+        vertical: 1,
+    });
+    f.render_widget(Clear, area);
+    let Some(a) = v.items.get(v.index) else {
+        return;
+    };
+    let paused = if v.paused { " · paused" } else { "" };
+    let title = Line::from(vec![
+        Span::styled(format!(" {} ", clean(&a.name)), bold()),
+        Span::styled(
+            format!(
+                "· {}/{}{paused} · n/p next/prev · space pause · D save · O open externally · esc close ",
+                v.index + 1,
+                v.items.len()
+            ),
+            dim(),
+        ),
+    ]);
+    let block = panel(title, true);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if !media.enabled() {
+        f.render_widget(
+            Paragraph::new(Span::styled(
+                "Images are off (OUTPOST_IMAGES=off). O opens the file externally.",
+                dim(),
+            )),
+            inner,
+        );
+        return;
+    }
+    match media.viewer_frame(a, v.paused) {
+        Some(state) => {
+            // Scale to fit (up or down), centred.
+            let resize = ratatui_image::Resize::Scale(Some(ratatui_image::FilterType::Triangle));
+            let size = state.size_for(resize.clone(), inner.as_size());
+            let rect = Rect {
+                x: inner.x + inner.width.saturating_sub(size.width) / 2,
+                y: inner.y + inner.height.saturating_sub(size.height) / 2,
+                width: size.width.min(inner.width),
+                height: size.height.min(inner.height),
+            };
+            f.render_stateful_widget(StatefulImage::default().resize(resize), rect, state);
+        }
+        None => f.render_widget(
+            Paragraph::new(Span::styled(
+                "This image could not be loaded. O opens it externally.",
+                dim(),
+            )),
+            inner,
+        ),
+    }
+}
+
+fn draw_preview(f: &mut Frame, app: &App) {
+    let Some(p) = app.preview.as_ref() else {
+        return;
+    };
+    let area = f.area().inner(ratatui::layout::Margin {
+        horizontal: 2,
+        vertical: 1,
+    });
+    f.render_widget(Clear, area);
+    let total = p.text.lines().count();
+    let block = panel(
+        Line::from(vec![
+            Span::styled(format!(" {} ", clean(&p.title)), bold()),
+            Span::styled(
+                format!("· {total} lines · j/k ctrl-d/u g/G · esc close "),
+                dim(),
+            ),
+        ]),
+        true,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let num_w = total.to_string().len();
+    let lines: Vec<Line> = markdown::highlight(&clean(&p.text), &p.lang)
+        .into_iter()
+        .enumerate()
+        .skip(p.scroll)
+        .take(inner.height as usize)
+        .map(|(i, spans)| {
+            let mut l = vec![Span::styled(format!("{:>num_w$} ", i + 1), dim())];
+            l.extend(spans);
+            Line::from(l)
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_attach(f: &mut Frame, app: &App, body: Rect) {
+    let Some(m) = app.selected_message() else {
+        return;
+    };
+    let verb = match app.attach_action {
+        super::app::AttachAction::Open => "Open",
+        super::app::AttachAction::Save => "Save",
+    };
+    let h = m.attachments.len() as u16 + 2;
+    let area = centered(body, 60, h);
+    f.render_widget(Clear, area);
+    let block = panel(
+        Line::from(Span::styled(
+            format!(" {verb} which file? 1-9 · enter · esc "),
+            bold(),
+        )),
+        true,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let lines: Vec<Line> = m
+        .attachments
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let mut l = Line::from(vec![
+                Span::styled(
+                    format!(" {} ", i + 1),
+                    fg(ACCENT).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(clean(&a.name)),
+                Span::styled(format!(" · {}", human_size(a.size)), dim()),
+            ]);
+            if i == app.attach_sel {
+                l = l.style(Style::new().add_modifier(Modifier::REVERSED));
+            }
+            l
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
 fn draw_results(f: &mut Frame, app: &App) {
     let area = centered(f.area(), 90, 20);
     f.render_widget(Clear, area);
@@ -1155,7 +1360,17 @@ mod render_tests {
 
     fn screen(app: &App, w: u16, h: u16) -> String {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-        t.draw(|f| super::draw(f, app)).unwrap();
+        t.draw(|f| {
+            super::draw(
+                f,
+                app,
+                &mut super::super::media::Media::new(
+                    Some(ratatui_image::picker::Picker::halfblocks()),
+                    true,
+                ),
+            )
+        })
+        .unwrap();
         let buf = t.backend().buffer();
         (0..h)
             .map(|y| {
@@ -1195,7 +1410,7 @@ mod render_tests {
     #[test]
     fn chat_shows_grouped_header_and_reactions() {
         let app = demo_app();
-        let s = screen(&app, 120, 36);
+        let s = screen(&app, 120, 60);
         assert!(s.contains("#backend"), "{s}");
         assert!(s.contains("anna ·"), "{s}");
         assert!(s.contains("↳ 2 replies"), "{s}");
@@ -1222,5 +1437,15 @@ mod render_tests {
         println!("==== THREAD\n{}", screen(&app, 120, 34));
         app.apply(Action::Palette);
         println!("==== PALETTE\n{}", screen(&app, 120, 34));
+        app.mode = super::super::app::Mode::Normal;
+        app.thread = None;
+        app.focus = super::super::app::Focus::Messages;
+        app.msg_sel = app.top_level().iter().position(|m| m.id == "b7").unwrap();
+        app.apply(Action::OpenAttachment);
+        app.on_key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('1'),
+            crossterm::event::KeyModifiers::NONE,
+        ));
+        println!("==== VIEWER\n{}", screen(&app, 100, 30));
     }
 }

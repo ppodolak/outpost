@@ -151,6 +151,8 @@ pub enum Command {
         channel_id: Id,
         text: String,
         thread_root: Option<Id>,
+        /// Local files to upload with the message.
+        files: Vec<std::path::PathBuf>,
     },
     React {
         channel_id: Id,
@@ -169,4 +171,26 @@ pub enum Command {
         user_id: Id,
     },
     SetPresence(Presence),
+}
+
+/// Media type from a file name, for the few types the client treats
+/// specially (images, text previews); everything else is a download.
+pub fn mime_for(name: &str) -> &'static str {
+    let ext = name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "pdf" => "application/pdf",
+        "csv" => "text/csv",
+        "md" => "text/markdown",
+        "json" => "application/json",
+        "txt" | "log" | "rs" | "ts" | "js" | "py" | "go" | "toml" | "yaml" | "yml" | "sh"
+        | "sql" | "html" | "css" => "text/plain",
+        _ => "application/octet-stream",
+    }
 }

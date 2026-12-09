@@ -3,6 +3,7 @@
 mod app;
 mod keymap;
 mod markdown;
+mod media;
 mod view;
 
 use std::time::Duration;
@@ -15,7 +16,8 @@ use outpost_core::{Result, demo};
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
-use app::App;
+use app::{App, MediaRequest, Mode};
+use media::Media;
 
 /// Runs the UI against the built-in demo backend.
 pub async fn run_demo() -> Result<()> {
@@ -55,19 +57,25 @@ async fn run(
     // `init` enters the alternate screen and raw mode and installs a panic
     // hook that restores the terminal before the panic message prints.
     let mut terminal = ratatui::init();
+    // Graphics detection queries the terminal, so it runs before input is read.
+    let mut media = Media::new(Media::detect(), app.demo);
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
     let mut input = EventStream::new();
-    let mut tick = tokio::time::interval(Duration::from_millis(250));
     let mut term = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
 
     let result = loop {
         // ponytail: redraws on every wake-up (≥4/s); add a dirty flag if CPU shows up in profiles.
-        if let Err(e) = terminal.draw(|f| view::draw(f, &app)) {
+        if let Err(e) = terminal.draw(|f| view::draw(f, &app, &mut media)) {
             break Err(e.into());
         }
         let cmds = tokio::select! {
             ev = input.next() => match ev {
                 Some(Ok(TermEvent::Key(k))) if k.kind != KeyEventKind::Release => app.on_key(k),
+                Some(Ok(TermEvent::Paste(text))) => {
+                    app.on_paste(&text);
+                    vec![]
+                }
                 Some(Ok(_)) => vec![],
                 Some(Err(e)) => break Err(e.into()),
                 None => break Ok(()),
@@ -81,7 +89,8 @@ async fn run(
                 app.on_event(ev);
                 vec![]
             }
-            _ = tick.tick() => {
+            // Animated GIFs in the viewer need frames faster than the 250 ms tick.
+            _ = tokio::time::sleep(next_wake(&app, &media)) => {
                 app.on_tick();
                 vec![]
             }
@@ -94,6 +103,12 @@ async fn run(
             }
         }
         // ponytail: SQLite calls run on the UI task; they are sub-millisecond at this size. Move to a writer task if profiles show stalls.
+        for req in std::mem::take(&mut app.media_requests) {
+            handle_media(&mut app, &media, req);
+        }
+        if app.mode != Mode::Viewer {
+            media.close_viewer();
+        }
         if let Some(c) = cache.as_mut() {
             for (key, text) in app.take_dirty_drafts() {
                 let _ = c.set_draft(&key, &text);
@@ -109,6 +124,40 @@ async fn run(
             break Ok(());
         }
     };
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+fn next_wake(app: &App, media: &Media) -> Duration {
+    let tick = Duration::from_millis(250);
+    match (app.mode, media.next_frame_in()) {
+        (Mode::Viewer, Some(d)) => d.min(tick),
+        _ => tick,
+    }
+}
+
+fn handle_media(app: &mut App, media: &Media, req: MediaRequest) {
+    let say = |app: &mut App, msg: String| app.flash = Some((msg, std::time::Instant::now()));
+    match req {
+        MediaRequest::Save(a) => match media.save(&a) {
+            Ok(path) => say(app, format!("saved {}", path.display())),
+            Err(e) => say(app, format!("could not save {}: {e}", a.name)),
+        },
+        MediaRequest::OpenExternal(a) => match media.open_external(&a) {
+            Ok(_) => say(app, format!("opened {}", a.name)),
+            Err(e) => say(app, format!("could not open {}: {e}", a.name)),
+        },
+        MediaRequest::Preview(a) => match media.text(&a) {
+            Ok(text) => {
+                let lang = a
+                    .name
+                    .rsplit_once('.')
+                    .map(|(_, e)| e.to_owned())
+                    .unwrap_or_default();
+                app.set_preview(a.name.clone(), lang, text);
+            }
+            Err(e) => say(app, format!("{e}")),
+        },
+    }
 }
