@@ -342,6 +342,7 @@ pub fn decode(
         "TypingStatusUpdated" => {
             let p = arg(0);
             let channel_id = s(&p["conversationId"]);
+            let thread_root = opt(&p["threadId"]);
             p["typingUsers"]
                 .as_array()
                 .into_iter()
@@ -351,6 +352,7 @@ pub fn decode(
                 .map(|user_id| {
                     Decoded::Event(Event::Typing {
                         channel_id: channel_id.clone(),
+                        thread_root: thread_root.clone(),
                         user_id,
                     })
                 })

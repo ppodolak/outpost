@@ -772,7 +772,7 @@ fn draw_channel(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     };
     render_bottom_anchored(f, lines, msgs_area, sel_range, &slots, media);
 
-    draw_typing(f, app, &c.id, typing_area);
+    draw_typing(f, app, &c.id, None, typing_area);
     let placeholder = match c.kind {
         ChannelKind::Channel => format!("message #{}  (i to write, enter to send)", c.name),
         ChannelKind::Direct => format!("message @{}", c.name),
@@ -780,7 +780,7 @@ fn draw_channel(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     draw_composer(f, app, composer_area, placeholder, composer_active);
 }
 
-fn draw_typing(f: &mut Frame, app: &App, channel_id: &str, area: Rect) {
+fn draw_typing(f: &mut Frame, app: &App, channel_id: &str, thread: Option<&str>, area: Rect) {
     if !app.pending_files.is_empty() {
         let names: Vec<String> = app
             .pending_files
@@ -795,7 +795,7 @@ fn draw_typing(f: &mut Frame, app: &App, channel_id: &str, area: Rect) {
         );
         return;
     }
-    let who = app.typing_in(channel_id);
+    let who = app.typing_in(channel_id, thread);
     let text = match who.as_slice() {
         [] => return,
         [one] => format!(" {one} is typing…"),
@@ -820,8 +820,15 @@ fn draw_thread(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     let inner = block.inner(area);
     f.render_widget(block, area);
     let ch = composer_height(app, inner.width as usize);
-    let [msgs_area, composer_area] =
-        Layout::vertical([Constraint::Min(1), Constraint::Length(ch)]).areas(inner);
+    let [msgs_area, typing_area, composer_area] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(1),
+        Constraint::Length(ch),
+    ])
+    .areas(inner);
+    if let (Some(c), Some(root)) = (app.current_channel(), app.thread.as_deref()) {
+        draw_typing(f, app, &c.id, Some(root), typing_area);
+    }
     let msgs = app.thread_messages();
     let (mut lines, ranges, mut slots) = message_lines(
         app,

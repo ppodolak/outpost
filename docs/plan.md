@@ -86,12 +86,12 @@ the web app appears live; kill network → status shows offline/stale → restor
 **Status (2026-12-09):** done on demo data and a fake Inbox — inline composer
 with drafts, send with attachments, threads, reactions, edit (`e`, `Up`),
 delete with confirmation (`dd`), pin/unpin and pins view (`p`, `g p`),
-typing notices (throttled, stopped on send), presence; commands
+typing notices (throttled, stopped on send) and typing shown per channel and per thread, presence; commands
 `chat send/react/edit/delete/pin` and `status [set …]` done; `$EDITOR`
 composer (`ctrl-e`, `:e`); `tab` completion of `@person`, `#channel`,
 `:emoji:`; outbox: sends that fail offline are retried after reconnect with
 the same `clientMessageId` (verified once-only against a fake server). Not
-yet: typing indicator shown inside threads; the outbox lives in memory, not
+yet: the outbox lives in memory, not
 yet in the SQLite `outbox` table, so it does not survive quitting.
 
 Accept: every Team Chat MVP feature in ADR-0001 works from TUI and command;

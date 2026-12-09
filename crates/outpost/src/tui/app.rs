@@ -324,9 +324,10 @@ impl App {
         )
     }
 
-    pub fn typing_in(&self, channel_id: &str) -> Vec<&str> {
+    /// Who is typing in a channel (`thread` None) or in one of its threads.
+    pub fn typing_in(&self, channel_id: &str, thread: Option<&str>) -> Vec<&str> {
         self.typing
-            .get(channel_id)
+            .get(&typing_bucket(channel_id, thread))
             .map(|v| v.iter().map(|(u, _)| self.user_name(u)).collect())
             .unwrap_or_default()
     }
@@ -1579,9 +1580,13 @@ impl App {
             }
             Event::Typing {
                 channel_id,
+                thread_root,
                 user_id,
             } => {
-                let list = self.typing.entry(channel_id).or_default();
+                let list = self
+                    .typing
+                    .entry(typing_bucket(&channel_id, thread_root.as_deref()))
+                    .or_default();
                 list.retain(|(u, _)| u != &user_id);
                 list.push((user_id, Instant::now() + TYPING_FOR));
             }
@@ -1611,8 +1616,13 @@ impl App {
     }
 
     fn message_created(&mut self, m: Message) {
-        if let Some(list) = self.typing.get_mut(&m.channel_id) {
-            list.retain(|(u, _)| u != &m.author_id);
+        for bucket in [
+            m.channel_id.clone(),
+            typing_bucket(&m.channel_id, m.thread_root.as_deref()),
+        ] {
+            if let Some(list) = self.typing.get_mut(&bucket) {
+                list.retain(|(u, _)| u != &m.author_id);
+            }
         }
         let mine = m.author_id == self.data.me;
         let viewing =
@@ -1698,6 +1708,14 @@ impl App {
         {
             self.flash = None;
         }
+    }
+}
+
+/// Typing state is kept per channel and per thread, as Inbox sends it.
+fn typing_bucket(channel_id: &str, thread: Option<&str>) -> String {
+    match thread {
+        Some(t) => format!("{channel_id}::{t}"),
+        None => channel_id.to_owned(),
     }
 }
 
@@ -2081,6 +2099,27 @@ mod tests {
                 .get(&format!("desk/{ticket}/true"))
                 .map(String::as_str),
             Some("internal")
+        );
+    }
+
+    #[test]
+    fn typing_is_tracked_per_thread() {
+        let mut a = app();
+        a.on_event(Event::Typing {
+            channel_id: "backend".into(),
+            thread_root: Some("b4".into()),
+            user_id: "anna".into(),
+        });
+        assert!(a.typing_in("backend", None).is_empty());
+        assert_eq!(a.typing_in("backend", Some("b4")), vec!["anna"]);
+        let mut reply = a.data.messages["backend"][0].clone();
+        reply.id = "r9".into();
+        reply.author_id = "anna".into();
+        reply.thread_root = Some("b4".into());
+        a.on_event(Event::MessageCreated(reply));
+        assert!(
+            a.typing_in("backend", Some("b4")).is_empty(),
+            "posting clears typing"
         );
     }
 

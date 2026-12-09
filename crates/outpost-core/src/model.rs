@@ -162,6 +162,8 @@ pub enum Event {
     Resynced(Snapshot),
     Typing {
         channel_id: Id,
+        /// Set when the person is writing in a thread.
+        thread_root: Option<Id>,
         user_id: Id,
     },
     PresenceChanged {

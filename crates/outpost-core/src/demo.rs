@@ -429,7 +429,7 @@ pub async fn run(
             }
             _ = tick.tick() => {
                 let (channel, author, text) = script.next().expect("cycle");
-                let _ = events.send(Event::Typing { channel_id: (*channel).into(), user_id: (*author).into() }).await;
+                let _ = events.send(Event::Typing { channel_id: (*channel).into(), thread_root: None, user_id: (*author).into() }).await;
                 tokio::time::sleep(Duration::from_secs(3)).await;
                 let m = msg(&id(), channel, author, now(), text);
                 state.messages.entry(m.channel_id.clone()).or_default().push(m.clone());
