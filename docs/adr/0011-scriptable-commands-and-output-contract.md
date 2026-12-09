@@ -24,10 +24,10 @@ outpost status [set <online|away|dnd> [--text "…"]]
 outpost chat channels [--unread]
 outpost chat read <#channel|@user|id> [--limit n] [--thread id]
 outpost chat send <#channel|@user|id> [text|-] [--thread id] [--attach path]…
-outpost chat react <message-id> <emoji> [--remove]
-outpost chat edit <message-id> [text|-]
-outpost chat delete <message-id> [--yes]
-outpost chat pin <message-id> [--remove]
+outpost chat react <target> <message-id> <emoji> [--remove]   # the target locates the message
+outpost chat edit <target> <message-id> [text|-]
+outpost chat delete <target> <message-id> [--yes]   # --yes required without a terminal
+outpost chat pin <target> <message-id> [--remove]
 
 outpost desk inboxes
 outpost desk list [--inbox i] [--status open|closed|snoozed] [--assignee me|<user>] [--tag t]

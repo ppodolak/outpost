@@ -41,6 +41,35 @@ pub enum ChatCmd {
         #[arg(long = "attach")]
         files: Vec<PathBuf>,
     },
+    /// Add (or with --remove, take back) a reaction.
+    React {
+        target: String,
+        message_id: String,
+        emoji: String,
+        #[arg(long)]
+        remove: bool,
+    },
+    /// Replace the text of your message. Without TEXT the body is read from stdin.
+    Edit {
+        target: String,
+        message_id: String,
+        text: Option<String>,
+    },
+    /// Delete your message.
+    Delete {
+        target: String,
+        message_id: String,
+        /// Do not ask; required when stdin is not a terminal.
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Pin (or with --remove, unpin) a message.
+    Pin {
+        target: String,
+        message_id: String,
+        #[arg(long)]
+        remove: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -109,6 +138,27 @@ impl Source {
                 Ok(msgs)
             }
         }
+    }
+
+    /// The message, with its channel's history loaded first when live.
+    async fn message(&mut self, channel_id: &str, message_id: &str) -> Result<Message> {
+        if let Source::Live(l) = self {
+            l.handle(Command::LoadChannel {
+                channel_id: channel_id.to_owned(),
+            })
+            .await?;
+        }
+        // ponytail: looks in the newest page of the channel only; thread replies and older messages need --thread / paging.
+        self.snap()
+            .messages
+            .get(channel_id)
+            .and_then(|l| l.iter().find(|m| m.id == message_id))
+            .cloned()
+            .ok_or_else(|| {
+                Error::NotFound(format!(
+                    "no message `{message_id}` in the recent history of that conversation"
+                ))
+            })
     }
 
     async fn exec(&mut self, cmd: Command) -> Result<Vec<Event>> {
@@ -331,8 +381,145 @@ pub async fn chat(cmd: ChatCmd, demo: bool, profile: Option<&str>, json: bool) -
                 }
             }
         }
+        ChatCmd::React {
+            target,
+            message_id,
+            emoji,
+            remove,
+        } => {
+            let channel = resolve_channel(src.snap(), &target)?.clone();
+            let m = src.message(&channel.id, &message_id).await?;
+            let emoji = crate::tui::shortcode(&emoji);
+            let mine = m.reactions.iter().any(|r| r.emoji == emoji && r.mine);
+            let updated = if mine == !remove {
+                m
+            } else {
+                last_message(
+                    src.exec(Command::React {
+                        channel_id: channel.id,
+                        message_id,
+                        emoji,
+                    })
+                    .await?,
+                )
+                .unwrap_or(m)
+            };
+            report(json, &updated, "reactions updated");
+        }
+        ChatCmd::Edit {
+            target,
+            message_id,
+            text,
+        } => {
+            let channel = resolve_channel(src.snap(), &target)?.clone();
+            let m = src.message(&channel.id, &message_id).await?;
+            if m.author_id != src.snap().me {
+                return Err(Error::Config("you can only edit your own messages".into()));
+            }
+            let text = body(text)?;
+            if text.trim().is_empty() {
+                return Err(Error::Config(
+                    "the new text is empty; use `chat delete` to remove a message".into(),
+                ));
+            }
+            let updated = last_message(
+                src.exec(Command::Edit {
+                    channel_id: channel.id,
+                    message_id,
+                    text,
+                })
+                .await?,
+            )
+            .unwrap_or(m);
+            report(json, &updated, "edited");
+        }
+        ChatCmd::Delete {
+            target,
+            message_id,
+            yes,
+        } => {
+            let channel = resolve_channel(src.snap(), &target)?.clone();
+            let m = src.message(&channel.id, &message_id).await?;
+            if m.author_id != src.snap().me {
+                return Err(Error::Config(
+                    "you can only delete your own messages".into(),
+                ));
+            }
+            if !yes
+                && !confirm(&format!(
+                    "Delete \"{}\"?",
+                    clean(&m.text).lines().next().unwrap_or("")
+                ))?
+            {
+                return Err(Error::Config("not deleted".into()));
+            }
+            src.exec(Command::Delete {
+                channel_id: channel.id,
+                message_id: message_id.clone(),
+            })
+            .await?;
+            if json {
+                print_json(&json!({ "id": message_id, "deleted": true }));
+            } else {
+                eprintln!("deleted {message_id}");
+            }
+        }
+        ChatCmd::Pin {
+            target,
+            message_id,
+            remove,
+        } => {
+            let channel = resolve_channel(src.snap(), &target)?.clone();
+            let m = src.message(&channel.id, &message_id).await?;
+            let updated = if m.pinned == !remove {
+                m
+            } else {
+                last_message(
+                    src.exec(Command::Pin {
+                        channel_id: channel.id,
+                        message_id,
+                        pinned: !remove,
+                    })
+                    .await?,
+                )
+                .unwrap_or(m)
+            };
+            report(
+                json,
+                &updated,
+                if updated.pinned { "pinned" } else { "unpinned" },
+            );
+        }
     }
     Ok(())
+}
+
+fn last_message(events: Vec<Event>) -> Option<Message> {
+    events.into_iter().rev().find_map(|e| match e {
+        Event::MessageUpdated(m) | Event::MessageCreated(m) => Some(m),
+        _ => None,
+    })
+}
+
+fn report(json: bool, m: &Message, what: &str) {
+    if json {
+        print_json(&to_json(m));
+    } else {
+        eprintln!("{what} [{}]", m.id);
+    }
+}
+
+/// y/N on the terminal; refuses to guess when there is no terminal.
+fn confirm(question: &str) -> Result<bool> {
+    if !std::io::stdin().is_terminal() {
+        return Err(Error::Config(
+            "refusing to delete without a terminal to confirm; pass --yes".into(),
+        ));
+    }
+    eprint!("{question} [y/N] ");
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line)?;
+    Ok(line.trim().eq_ignore_ascii_case("y"))
 }
 
 pub async fn unread(demo: bool, profile: Option<&str>, json: bool) -> Result<()> {

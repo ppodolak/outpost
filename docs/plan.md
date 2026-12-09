@@ -83,6 +83,14 @@ the web app appears live; kill network → status shows offline/stale → restor
   Downloads, `:attach`, drag-and-drop paste — **done on demo data**.
 - Commands: `chat send|react|edit|delete|pin`, `status`, `download`.
 
+**Status (2026-12-09):** done on demo data and a fake Inbox — inline composer
+with drafts, send with attachments, threads, reactions, edit (`e`, `Up`),
+delete with confirmation (`dd`), pin/unpin and pins view (`p`, `g p`),
+typing notices (throttled, stopped on send), presence; commands
+`chat send/react/edit/delete/pin` done, the `status` command is still to do. Not yet: `$EDITOR`
+composer (`ctrl-e`), mention/emoji/channel completion, outbox for offline
+sends, typing indicator in threads.
+
 Accept: every Team Chat MVP feature in ADR-0001 works from TUI and command;
 send while offline queues and delivers on reconnect exactly once; drafts
 survive quit.

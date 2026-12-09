@@ -31,6 +31,10 @@ pub enum Action {
     Palette,
     Help,
     Search,
+    EditMessage,
+    DeleteMessage,
+    TogglePin,
+    ShowPins,
     Suspend,
     OpenAttachment,
     SaveAttachment,
@@ -89,6 +93,18 @@ static ACTIONS: &[(&str, Action, &str)] = &[
     ("next-unread", Action::NextUnread, "next unread"),
     ("prev-unread", Action::PrevUnread, "previous unread"),
     ("react", Action::React, "react"),
+    (
+        "edit-message",
+        Action::EditMessage,
+        "edit your message (Up in an empty composer: last one)",
+    ),
+    (
+        "delete-message",
+        Action::DeleteMessage,
+        "delete your message",
+    ),
+    ("toggle-pin", Action::TogglePin, "pin / unpin"),
+    ("show-pins", Action::ShowPins, "pinned messages"),
     ("ticket-close", Action::TicketClose, "close ticket"),
     ("ticket-snooze", Action::TicketSnooze, "snooze ticket"),
     ("ticket-reopen", Action::TicketReopen, "reopen ticket"),
@@ -136,6 +152,10 @@ static DEFAULTS: &[(&str, &str)] = &[
     ("] u", "next-unread"),
     ("[ u", "prev-unread"),
     ("+", "react"),
+    ("e", "edit-message"),
+    ("d d", "delete-message"),
+    ("p", "toggle-pin"),
+    ("g p", "show-pins"),
     ("c", "ticket-close"),
     ("s", "ticket-snooze"),
     ("O", "ticket-reopen"),
@@ -274,7 +294,7 @@ mod tests {
     fn defaults_sequences_and_prefixes() {
         let k = Keymap::default();
         assert!(matches!(k.lookup("j"), Lookup::Action(Action::Down)));
-        assert!(matches!(k.lookup("g"), Lookup::Pending(v) if v.len() == 6));
+        assert!(matches!(k.lookup("g"), Lookup::Pending(v) if v.len() == 7));
         assert!(matches!(k.lookup("g g"), Lookup::Action(Action::Top)));
         assert!(matches!(k.lookup("z"), Lookup::None));
         let mut seen = std::collections::HashSet::new();

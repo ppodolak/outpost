@@ -70,6 +70,8 @@ pub struct Message {
     /// Set on replies; the root message id.
     pub thread_root: Option<Id>,
     pub edited: bool,
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -197,6 +199,26 @@ pub enum Command {
         user_id: Id,
     },
     SetPresence(Presence),
+    Edit {
+        channel_id: Id,
+        message_id: Id,
+        text: String,
+    },
+    Delete {
+        channel_id: Id,
+        message_id: Id,
+    },
+    Pin {
+        channel_id: Id,
+        message_id: Id,
+        pinned: bool,
+    },
+    /// The user is (or stopped) writing in a channel or thread.
+    Typing {
+        channel_id: Id,
+        thread_root: Option<Id>,
+        typing: bool,
+    },
     /// Fetch a channel's recent history (the UI opened it, nothing cached).
     LoadChannel {
         channel_id: Id,

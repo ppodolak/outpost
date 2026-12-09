@@ -131,6 +131,7 @@ pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
         reply_count: m["threadMeta"]["replyCount"].as_u64().unwrap_or(0) as u32,
         thread_root: opt(&m["threadId"]).filter(|t| t != &s(&m["_id"])),
         edited: m["status"] == "Edited",
+        pinned: m["isPinned"] == true,
     }
 }
 
@@ -255,6 +256,11 @@ pub enum Decoded {
     /// A help desk conversation changed status, assignee or messages.
     RefreshTicket(Id),
     RefreshChannels,
+    Pinned {
+        channel_id: Id,
+        message_id: Id,
+        pinned: bool,
+    },
 }
 
 fn presence(status: &str) -> Presence {
@@ -311,6 +317,7 @@ pub fn decode(
                         reply_count: msg["threadReplyCount"].as_u64().unwrap_or(0) as u32,
                         thread_root: None,
                         edited: action == "MessageEdited",
+                        pinned: false,
                     };
                     if m.id.is_empty() {
                         return vec![];
@@ -368,6 +375,14 @@ pub fn decode(
             })
             .collect(),
         "ChannelCreated" | "ChannelDeleted" => vec![Decoded::RefreshChannels],
+        "MessagePinUpdated" => {
+            let p = arg(0);
+            vec![Decoded::Pinned {
+                channel_id: s(&p["conversationId"]),
+                message_id: s(&p["messageId"]),
+                pinned: p["isPinned"] == true,
+            }]
+        }
         _ => vec![],
     }
 }
@@ -381,6 +396,8 @@ pub struct Live {
     state: Snapshot,
     /// Stored help desk status per ticket; status changes need the previous one.
     stored_status: HashMap<Id, String>,
+    /// Client events to the socket (typing); set while `run` owns a socket.
+    socket_out: Option<mpsc::UnboundedSender<(String, Value)>>,
 }
 
 impl Live {
@@ -396,6 +413,7 @@ impl Live {
             chat_root,
             state: Snapshot::default(),
             stored_status: HashMap::new(),
+            socket_out: None,
         };
         let snap = live.load().await?;
         Ok((live, snap))
@@ -750,6 +768,89 @@ impl Live {
                 mutation_ok(&data, "assignUserToConversation")?;
                 self.refresh_ticket(&ticket_id).await
             }
+            Command::Edit {
+                channel_id,
+                message_id,
+                text,
+            } => {
+                let data = self
+                    .api
+                    .run::<ops::EditMessage>(ops::edit_message::Variables {
+                        message_id: message_id.clone(),
+                        content: Some(text.clone()),
+                        html: None,
+                    })
+                    .await?;
+                mutation_ok(&data, "editMessage")?;
+                let Some(m) = self.find_mut(&channel_id, &message_id) else {
+                    return Ok(vec![]);
+                };
+                m.text = text;
+                m.edited = true;
+                Ok(vec![Event::MessageUpdated(m.clone())])
+            }
+            Command::Delete {
+                channel_id,
+                message_id,
+            } => {
+                let data = self
+                    .api
+                    .run::<ops::DeleteMessage>(ops::delete_message::Variables {
+                        message_id: message_id.clone(),
+                    })
+                    .await?;
+                mutation_ok(&data, "deleteMessage")?;
+                if let Some(l) = self.state.messages.get_mut(&channel_id) {
+                    l.retain(|m| m.id != message_id);
+                }
+                Ok(vec![Event::MessageDeleted {
+                    channel_id,
+                    message_id,
+                }])
+            }
+            Command::Pin {
+                channel_id,
+                message_id,
+                pinned,
+            } => {
+                let field = if pinned {
+                    let d = self
+                        .api
+                        .run::<ops::PinMessage>(ops::pin_message::Variables {
+                            message_id: message_id.clone(),
+                        })
+                        .await?;
+                    mutation_ok(&d, "pinMessage")?;
+                    "pinMessage"
+                } else {
+                    let d = self
+                        .api
+                        .run::<ops::UnpinMessage>(ops::unpin_message::Variables {
+                            message_id: message_id.clone(),
+                        })
+                        .await?;
+                    mutation_ok(&d, "unpinMessage")?;
+                    "unpinMessage"
+                };
+                tracing::debug!("{field} {message_id}");
+                let Some(m) = self.find_mut(&channel_id, &message_id) else {
+                    return Ok(vec![]);
+                };
+                m.pinned = pinned;
+                Ok(vec![Event::MessageUpdated(m.clone())])
+            }
+            Command::Typing {
+                channel_id,
+                thread_root,
+                typing,
+            } => {
+                // Best effort: no socket (commands, offline) means nobody sees it anyway.
+                if let Some(tx) = &self.socket_out {
+                    let payload = serde_json::json!({ "conversationId": channel_id, "threadId": thread_root, "messageType": "chat", "isTyping": typing });
+                    let _ = tx.send(("typing_update".into(), payload));
+                }
+                Ok(vec![])
+            }
             Command::SetPresence(p) => {
                 use ops::set_availability::{TeamChatAvailability as A, Variables};
                 let availability = match p {
@@ -874,6 +975,17 @@ impl Live {
                 Ok(out)
             }
             Decoded::RefreshTicket(id) => self.refresh_ticket(&id).await,
+            Decoded::Pinned {
+                channel_id,
+                message_id,
+                pinned,
+            } => {
+                let Some(m) = self.find_mut(&channel_id, &message_id) else {
+                    return Ok(vec![]);
+                };
+                m.pinned = pinned;
+                Ok(vec![Event::MessageUpdated(m.clone())])
+            }
             Decoded::RefreshChannels => {
                 let channels = self.channels(&self.state.users, &HashMap::new()).await?;
                 self.state.channels = channels.clone();
@@ -891,6 +1003,8 @@ impl Live {
         errors: mpsc::Sender<String>,
     ) {
         let (sock_tx, mut sock_rx) = mpsc::unbounded_channel::<(String, Vec<Value>)>();
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<(String, Value)>();
+        self.socket_out = Some(out_tx);
         let (conn_tx, mut conn_rx) = mpsc::unbounded_channel::<bool>();
         let api = self.api.clone();
         tokio::spawn(async move {
@@ -908,9 +1022,14 @@ impl Live {
                 };
                 let _ = conn_tx.send(true);
                 let tx = sock_tx.clone();
-                let result = socket::run(&api.resolved().profile.api_url, &token, |name, args| {
-                    let _ = tx.send((name.to_owned(), args.to_vec()));
-                })
+                let result = socket::run(
+                    &api.resolved().profile.api_url,
+                    &token,
+                    &mut out_rx,
+                    |name, args| {
+                        let _ = tx.send((name.to_owned(), args.to_vec()));
+                    },
+                )
                 .await;
                 let _ = conn_tx.send(false);
                 force = matches!(result, Err(Error::NotSignedIn(_)));
@@ -1121,6 +1240,15 @@ mod tests {
         );
         assert_eq!(snap.len(), 2);
         assert!(decode("SomethingNew", &[], "me", none).is_empty());
+        let pin = decode(
+            "MessagePinUpdated",
+            &[json!({"conversationId": "c1", "messageId": "m1", "isPinned": true})],
+            "me",
+            none,
+        );
+        assert!(
+            matches!(&pin[..], [Decoded::Pinned { message_id, pinned: true, .. }] if message_id == "m1")
+        );
     }
 
     #[test]

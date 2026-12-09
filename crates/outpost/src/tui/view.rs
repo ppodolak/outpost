@@ -259,6 +259,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             ("NORMAL", ACCENT)
         }
         Mode::Viewer => ("VIEW", Color::Magenta),
+        Mode::Confirm => ("CONFIRM", Color::Red),
         Mode::Preview => ("PREVIEW", Color::Magenta),
         Mode::Search => ("SEARCH", Color::Yellow),
         Mode::Insert => ("INSERT", Color::Green),
@@ -274,6 +275,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     if app.mode == Mode::Command {
         spans.push(Span::raw(format!(":{}", app.cmdline)));
         spans.push(Span::styled("▏", fg(ACCENT)));
+    } else if app.mode == Mode::Confirm {
+        spans.push(Span::styled(
+            "delete this message? y deletes, any other key keeps it",
+            fg(Color::Red).add_modifier(Modifier::BOLD),
+        ));
     } else if app.mode == Mode::Search {
         spans.push(Span::raw(format!("/{}", app.search_query)));
         spans.push(Span::styled("▏", fg(ACCENT)));
@@ -527,6 +533,7 @@ fn message_lines(
                 ),
                 Span::styled(format!(" · {}", clock(m.at)), dim()),
                 Span::styled(if m.edited { " (edited)" } else { "" }, dim()),
+                Span::styled(if m.pinned { " · 📌" } else { "" }, fg(Color::Yellow)),
             ]));
         }
         for mut line in markdown::render(&m.text, body_w, &me_tag) {
@@ -659,10 +666,22 @@ fn composer_height(app: &App, width: usize) -> u16 {
 
 fn draw_composer(f: &mut Frame, app: &App, area: Rect, placeholder: String, active: bool) {
     let typing = active && app.mode == Mode::Insert;
-    let block = Block::new()
+    let editing = active && app.editing.is_some();
+    let border = match (editing, typing) {
+        (true, _) => fg(Color::Yellow),
+        (false, true) => fg(Color::Green),
+        _ => dim(),
+    };
+    let mut block = Block::new()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .border_style(if typing { fg(Color::Green) } else { dim() });
+        .border_style(border);
+    if editing {
+        block = block.title(Span::styled(
+            " editing · enter saves · esc cancels ",
+            fg(Color::Yellow),
+        ));
+    }
     let inner = block.inner(area);
     f.render_widget(block, area);
     let text = if active { app.composer.as_str() } else { "" };
@@ -1209,11 +1228,7 @@ fn draw_attach(f: &mut Frame, app: &App, body: Rect) {
 fn draw_results(f: &mut Frame, app: &App) {
     let area = centered(f.area(), 90, 20);
     f.render_widget(Clear, area);
-    let title = format!(
-        " {} results for “{}” · enter jump · esc close ",
-        app.results.len(),
-        app.search_query
-    );
+    let title = format!(" {} · enter jump · esc close ", app.results_title);
     let block = panel(Line::from(Span::styled(title, bold())), true);
     let inner = block.inner(area);
     f.render_widget(block, area);

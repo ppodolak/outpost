@@ -271,7 +271,8 @@ async fn debug_socket(r: &Resolved) -> Result<()> {
     let mut force_refresh = false;
     loop {
         let token = auth::access_token(&http, r, force_refresh).await?;
-        let result = socket::run(&r.profile.api_url, &token, |name, args| {
+        let (_out, mut none) = tokio::sync::mpsc::unbounded_channel();
+        let result = socket::run(&r.profile.api_url, &token, &mut none, |name, args| {
             let at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())

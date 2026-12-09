@@ -41,6 +41,7 @@ fn msg(id: &str, channel: &str, author: &str, at: i64, text: &str) -> Message {
         reply_count: 0,
         thread_root: None,
         edited: false,
+        pinned: false,
     }
 }
 
@@ -517,9 +518,55 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
                 presence,
             }]
         }
-        Command::MarkRead { .. } | Command::LoadChannel { .. } | Command::LoadTicket { .. } => {
-            vec![]
+        Command::Edit {
+            channel_id,
+            message_id,
+            text,
+        } => with_message(state, &channel_id, &message_id, |m| {
+            m.text = text;
+            m.edited = true;
+        }),
+        Command::Pin {
+            channel_id,
+            message_id,
+            pinned,
+        } => with_message(state, &channel_id, &message_id, |m| m.pinned = pinned),
+        Command::Delete {
+            channel_id,
+            message_id,
+        } => {
+            let Some(list) = state.messages.get_mut(&channel_id) else {
+                return vec![];
+            };
+            list.retain(|m| m.id != message_id);
+            vec![Event::MessageDeleted {
+                channel_id,
+                message_id,
+            }]
         }
+        Command::MarkRead { .. }
+        | Command::LoadChannel { .. }
+        | Command::LoadTicket { .. }
+        | Command::Typing { .. } => vec![],
+    }
+}
+
+fn with_message(
+    state: &mut Snapshot,
+    channel_id: &str,
+    message_id: &str,
+    f: impl FnOnce(&mut Message),
+) -> Vec<Event> {
+    match state
+        .messages
+        .get_mut(channel_id)
+        .and_then(|l| l.iter_mut().find(|m| m.id == message_id))
+    {
+        Some(m) => {
+            f(m);
+            vec![Event::MessageUpdated(m.clone())]
+        }
+        None => vec![],
     }
 }
 

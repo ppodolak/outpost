@@ -23,6 +23,17 @@ use tokio::sync::mpsc;
 use app::{App, MediaRequest, Mode};
 use media::Media;
 
+/// `:tada:` or `tada` → 🎉; anything else unchanged.
+pub fn shortcode(s: &str) -> String {
+    let inner = s.trim_matches(':');
+    let replaced = markdown::clean(&format!(":{inner}:"));
+    if replaced == format!(":{inner}:") {
+        s.to_owned()
+    } else {
+        replaced
+    }
+}
+
 /// Runs the UI against the built-in demo backend.
 pub async fn run_demo() -> Result<()> {
     let snapshot = demo::snapshot(view::now());

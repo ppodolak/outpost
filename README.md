@@ -24,6 +24,8 @@ and your messages, reactions and ticket actions apply locally.
 | `i`, then `enter` | write and send; `alt-enter` for a new line |
 | `r` | reply in thread |
 | `+` | react |
+| `e`, `dd`, `p` | edit / delete (asks) / pin your message; `Up` in an empty composer edits your last one |
+| `g p`, `:pins` | pinned messages |
 | `]u` | next unread conversation |
 | `c` `s` `O` `A` | Desk: close, snooze, reopen, assign to me |
 | `o`, `D` | open an attachment (image viewer, text preview) / save it to Downloads |
@@ -44,6 +46,10 @@ outpost chat channels [--unread]
 outpost chat read '#backend' [--limit 20] [--thread <id>]
 outpost chat send '@anna' "text"          # or pipe the body on stdin
 outpost chat send '#backend' --attach report.pdf "here it is"
+outpost chat react '#backend' <message-id> tada [--remove]
+outpost chat edit '#backend' <message-id> "new text"
+outpost chat delete '#backend' <message-id> [--yes]
+outpost chat pin '#backend' <message-id> [--remove]
 outpost unread
 outpost desk list [--status open|snoozed|closed|all]
 outpost desk read <id>

@@ -28,6 +28,8 @@ pub enum Mode {
     Attach,
     Viewer,
     Preview,
+    /// Waiting for y/n on a destructive action.
+    Confirm,
 }
 
 /// Work the run loop does for the UI: file I/O and external programs.
@@ -121,6 +123,12 @@ pub struct App {
     pub viewer: Option<Viewer>,
     pub preview: Option<Preview>,
     pub media_requests: Vec<MediaRequest>,
+    /// The message the composer is editing instead of writing a new one.
+    pub editing: Option<(Id, Id)>,
+    /// (channel, message) a pending `dd` will delete once confirmed.
+    pub confirm_delete: Option<(Id, Id)>,
+    pub results_title: String,
+    typing_sent: Option<Instant>,
 }
 
 impl App {
@@ -163,6 +171,10 @@ impl App {
             viewer: None,
             preview: None,
             media_requests: Vec::new(),
+            editing: None,
+            confirm_delete: None,
+            results_title: String::new(),
+            typing_sent: None,
         };
         app.sort_tickets();
         app.msg_sel = app.top_level().len().saturating_sub(1);
@@ -192,6 +204,9 @@ impl App {
     /// Keeps one draft per conversation: stores the composer under its key
     /// and loads the draft of the conversation now in focus.
     fn sync_composer(&mut self) {
+        if self.editing.is_some() {
+            return;
+        }
         let stored = self
             .drafts
             .get(&self.composer_key)
@@ -224,6 +239,7 @@ impl App {
     }
 
     pub fn set_results(&mut self, results: Vec<Message>) {
+        self.results_title = format!("{} results for “{}”", results.len(), self.search_query);
         self.results = results;
         self.results_sel = 0;
         self.mode = Mode::Results;
@@ -418,6 +434,16 @@ impl App {
             Mode::Attach => self.on_attach_key(key),
             Mode::Viewer => self.on_viewer_key(key),
             Mode::Preview => self.on_preview_key(key),
+            Mode::Confirm => {
+                self.mode = Mode::Normal;
+                match (key.code, self.confirm_delete.take()) {
+                    (KeyCode::Char('y'), Some((channel_id, message_id))) => vec![Command::Delete {
+                        channel_id,
+                        message_id,
+                    }],
+                    _ => self.say("kept".into()),
+                }
+            }
             Mode::Results => self.on_results_key(key),
             Mode::Normal => self.on_normal_key(key),
             Mode::Insert => self.on_insert_key(key),
@@ -455,7 +481,57 @@ impl App {
 
     fn on_insert_key(&mut self, key: KeyEvent) -> Vec<Command> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        let before = self.composer.len();
+        let mut out = self.insert_key(key, ctrl);
+        if self.mode == Mode::Insert
+            && self.composer.len() != before
+            && !self.composer.is_empty()
+            && self.editing.is_none()
+        {
+            out.extend(self.typing(true));
+        }
+        if self.mode != Mode::Insert {
+            out.extend(self.typing(false));
+        }
+        out
+    }
+
+    /// Typing notices: at most one "typing" every 3 s, one "stopped" at the end.
+    fn typing(&mut self, typing: bool) -> Vec<Command> {
+        let due = match (typing, self.typing_sent) {
+            (true, Some(at)) => at.elapsed() >= Duration::from_secs(3),
+            (true, None) => true,
+            (false, sent) => sent.is_some(),
+        };
+        let Some(channel_id) = self.current_channel().filter(|_| due).map(|c| c.id.clone()) else {
+            return vec![];
+        };
+        self.typing_sent = typing.then(Instant::now);
+        let thread_root = if self.focus == Focus::Thread {
+            self.thread.clone()
+        } else {
+            None
+        };
+        vec![Command::Typing {
+            channel_id,
+            thread_root,
+            typing,
+        }]
+    }
+
+    fn insert_key(&mut self, key: KeyEvent, ctrl: bool) -> Vec<Command> {
         match key.code {
+            KeyCode::Esc if self.editing.is_some() => {
+                self.editing = None;
+                self.composer = self
+                    .drafts
+                    .get(&self.composer_key)
+                    .cloned()
+                    .unwrap_or_default();
+                self.mode = Mode::Normal;
+                return self.say("edit cancelled".into());
+            }
+            KeyCode::Up if self.composer.is_empty() => return self.edit_last_own(),
             KeyCode::Esc => self.mode = Mode::Normal,
             KeyCode::Enter
                 if key
@@ -826,6 +902,7 @@ impl App {
                     self.mode = Mode::Insert;
                 }
             }
+            (Some("pins"), _) => return self.apply(Action::ShowPins),
             (Some("detach"), _) => {
                 self.pending_files.clear();
                 return self.say("attachments removed".into());
@@ -905,6 +982,49 @@ impl App {
             }
             Action::Help => self.mode = Mode::Help,
             Action::Suspend => self.suspend = true,
+            Action::EditMessage | Action::DeleteMessage | Action::TogglePin
+                if self.tab != Tab::Chat || self.focus == Focus::Sidebar => {}
+            Action::EditMessage => {
+                if let Some(m) = self.selected_message().cloned() {
+                    return self.start_edit(m);
+                }
+            }
+            Action::DeleteMessage => {
+                if let Some(m) = self.selected_message() {
+                    if m.author_id != self.data.me {
+                        return self.say("you can only delete your own messages".into());
+                    }
+                    self.confirm_delete = Some((m.channel_id.clone(), m.id.clone()));
+                    self.mode = Mode::Confirm;
+                }
+            }
+            Action::TogglePin => {
+                if let Some(m) = self.selected_message() {
+                    return vec![Command::Pin {
+                        channel_id: m.channel_id.clone(),
+                        message_id: m.id.clone(),
+                        pinned: !m.pinned,
+                    }];
+                }
+            }
+            Action::ShowPins => {
+                let pins: Vec<Message> = self
+                    .current_channel()
+                    .and_then(|c| self.data.messages.get(&c.id))
+                    .into_iter()
+                    .flatten()
+                    .filter(|m| m.pinned)
+                    .cloned()
+                    .collect();
+                let name = self
+                    .current_channel()
+                    .map(|c| c.name.clone())
+                    .unwrap_or_default();
+                self.results_title = format!("{} pinned in {name}", pins.len());
+                self.results = pins;
+                self.results_sel = 0;
+                self.mode = Mode::Results;
+            }
             Action::OpenAttachment => self.attachment_action(AttachAction::Open),
             Action::SaveAttachment => self.attachment_action(AttachAction::Save),
             Action::Search => {
@@ -1156,7 +1276,56 @@ impl App {
         }
     }
 
+    fn start_edit(&mut self, m: Message) -> Vec<Command> {
+        if m.author_id != self.data.me {
+            return self.say("you can only edit your own messages".into());
+        }
+        // Park the draft; the composer holds the message being edited.
+        self.sync_composer();
+        self.editing = Some((m.channel_id.clone(), m.id.clone()));
+        self.composer = m.text.clone();
+        if self.focus == Focus::Sidebar {
+            self.focus = Focus::Messages;
+        }
+        self.mode = Mode::Insert;
+        vec![]
+    }
+
+    fn edit_last_own(&mut self) -> Vec<Command> {
+        let list = if self.focus == Focus::Thread {
+            self.thread_messages()
+        } else {
+            self.top_level()
+        };
+        match list
+            .iter()
+            .rev()
+            .find(|m| m.author_id == self.data.me)
+            .map(|m| (*m).clone())
+        {
+            Some(m) => self.start_edit(m),
+            None => vec![],
+        }
+    }
+
     fn send(&mut self) -> Vec<Command> {
+        if let Some((channel_id, message_id)) = self.editing.take() {
+            let text = std::mem::take(&mut self.composer).trim().to_owned();
+            self.composer = self
+                .drafts
+                .get(&self.composer_key)
+                .cloned()
+                .unwrap_or_default();
+            self.mode = Mode::Normal;
+            if text.is_empty() {
+                return self.say("empty edit ignored; dd deletes a message".into());
+            }
+            return vec![Command::Edit {
+                channel_id,
+                message_id,
+                text,
+            }];
+        }
         let text = self.composer.trim().to_owned();
         let Some(c) = self.current_channel() else {
             return vec![];
@@ -1179,7 +1348,9 @@ impl App {
         if self.focus != Focus::Thread {
             self.follow = true;
         }
-        vec![cmd]
+        let mut out = vec![cmd];
+        out.extend(self.typing(false));
+        out
     }
 
     fn sort_tickets(&mut self) {
@@ -1427,7 +1598,8 @@ mod tests {
         typed(&mut a, "i");
         assert_eq!(a.mode, Mode::Insert);
         typed(&mut a, "hello");
-        let cmds = a.on_key(code(KeyCode::Enter));
+        let mut cmds = a.on_key(code(KeyCode::Enter));
+        cmds.retain(|c| !matches!(c, Command::Typing { .. }));
         assert_eq!(
             cmds,
             vec![Command::Send {
@@ -1457,7 +1629,7 @@ mod tests {
     fn which_key_prefix_then_action() {
         let mut a = app();
         typed(&mut a, "g");
-        assert_eq!(a.which_key().len(), 6);
+        assert_eq!(a.which_key().len(), 7);
         typed(&mut a, "d");
         assert!(a.pending.is_empty());
         assert_eq!(a.tab, Tab::Desk);
@@ -1638,6 +1810,68 @@ mod tests {
         assert_eq!(a.top_level().len(), 2);
         a.on_event(Event::Resynced(demo::snapshot(1_000_000)));
         assert_eq!(a.current_channel().unwrap().id, "general");
+    }
+
+    #[test]
+    fn edit_delete_pin_own_messages() {
+        let mut a = app();
+        // Own message in the anna DM: "thanks for the review!"
+        let i = a
+            .data
+            .channels
+            .iter()
+            .position(|c| c.id == "dm-anna")
+            .unwrap();
+        a.apply(Action::OpenChannel(i));
+        a.msg_sel = 0;
+        typed(&mut a, "i");
+        typed(&mut a, "draft");
+        a.on_key(code(KeyCode::Esc));
+        typed(&mut a, "e");
+        assert_eq!(a.composer, "thanks for the review!");
+        typed(&mut a, " 🙏");
+        let cmds = a.on_key(code(KeyCode::Enter));
+        assert!(
+            matches!(&cmds[..], [Command::Edit { message_id, text, .. }] if message_id == "d1" && text == "thanks for the review! 🙏")
+        );
+        assert_eq!(a.composer, "draft", "draft restored after editing");
+        // Someone else's message cannot be deleted.
+        a.msg_sel = 1;
+        assert!(typed(&mut a, "dd").is_empty());
+        assert_eq!(a.mode, Mode::Normal);
+        a.msg_sel = 0;
+        typed(&mut a, "dd");
+        assert_eq!(a.mode, Mode::Confirm);
+        assert_eq!(
+            typed(&mut a, "y"),
+            vec![Command::Delete {
+                channel_id: "dm-anna".into(),
+                message_id: "d1".into()
+            }]
+        );
+        assert!(matches!(
+            &typed(&mut a, "p")[..],
+            [Command::Pin { pinned: true, .. }]
+        ));
+    }
+
+    #[test]
+    fn typing_notices_are_throttled_and_stopped() {
+        let mut a = app();
+        typed(&mut a, "i");
+        let first = typed(&mut a, "abc");
+        assert_eq!(
+            first
+                .iter()
+                .filter(|c| matches!(c, Command::Typing { typing: true, .. }))
+                .count(),
+            1
+        );
+        let cmds = a.on_key(code(KeyCode::Enter));
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, Command::Typing { typing: false, .. }))
+        );
     }
 
     #[test]

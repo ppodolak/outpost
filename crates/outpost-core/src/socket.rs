@@ -73,6 +73,11 @@ fn parse_socketio(p: &str) -> Packet {
     }
 }
 
+/// A Socket.IO event on the default namespace: `42["name",payload]`.
+pub fn emit_frame(name: &str, payload: &Value) -> String {
+    format!("42{}", json!([name, payload]))
+}
+
 pub fn socket_url(api_url: &str) -> String {
     let base = api_url.trim_end_matches('/');
     let ws = base
@@ -86,6 +91,7 @@ pub fn socket_url(api_url: &str) -> String {
 pub async fn run(
     api_url: &str,
     token: &str,
+    outgoing: &mut tokio::sync::mpsc::UnboundedReceiver<(String, Value)>,
     mut on_event: impl FnMut(&str, &[Value]),
 ) -> Result<()> {
     let (mut ws, _) = tokio_tungstenite::connect_async(socket_url(api_url))
@@ -95,10 +101,18 @@ pub async fn run(
 
     // Until the open packet arrives, allow a generous wait.
     let mut silence = Duration::from_secs(30);
+    let mut connected = false;
     loop {
-        let frame = tokio::time::timeout(silence, ws.next())
-            .await
-            .map_err(|_| Error::Network("socket: no ping from server".into()))?;
+        let frame = tokio::select! {
+            frame = tokio::time::timeout(silence, ws.next()) => {
+                frame.map_err(|_| Error::Network("socket: no ping from server".into()))?
+            }
+            // Client events (typing) wait until the namespace is connected.
+            Some((name, payload)) = outgoing.recv(), if connected => {
+                ws.send(Message::text(emit_frame(&name, &payload))).await.map_err(net)?;
+                continue;
+            }
+        };
         let text = match frame {
             None | Some(Ok(Message::Close(_))) => return Ok(()),
             Some(Err(e)) => return Err(net(e)),
@@ -115,7 +129,10 @@ pub async fn run(
                 ws.send(Message::text(connect)).await.map_err(net)?;
             }
             Packet::Ping => ws.send(Message::text("3")).await.map_err(net)?,
-            Packet::Connected => tracing::info!("socket connected"),
+            Packet::Connected => {
+                connected = true;
+                tracing::info!("socket connected");
+            }
             Packet::ConnectError(msg) => {
                 return Err(if msg.to_ascii_lowercase().contains("token") {
                     Error::NotSignedIn(format!("socket refused the session: {msg}"))
@@ -169,6 +186,14 @@ mod tests {
             Packet::Unsupported(_)
         ));
         assert_eq!(parse(""), Packet::Unsupported(String::new()));
+    }
+
+    #[test]
+    fn emit_frames() {
+        assert_eq!(
+            emit_frame("typing_update", &json!({"isTyping": true})),
+            r#"42["typing_update",{"isTyping":true}]"#
+        );
     }
 
     #[test]
