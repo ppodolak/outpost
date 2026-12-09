@@ -1,0 +1,55 @@
+/// Errors carry the exit code the CLI reports (ADR-0011).
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// No usable session: never signed in, refresh token rejected, or the
+    /// server refused the token.
+    #[error("{0}")]
+    NotSignedIn(String),
+    #[error(
+        "the OIDC client secret was rejected (invalid_client); set the current secret \
+         (OUTPOST_CLIENT_SECRET, client_secret_command, or `outpost login --reset-secret`)"
+    )]
+    InvalidClient,
+    #[error("network error: {0}")]
+    Network(String),
+    #[error("{0}")]
+    Config(String),
+    #[error("server error: {0}")]
+    Server(String),
+    #[error(transparent)]
+    Other(#[from] anyhow::Error),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+impl Error {
+    pub fn not_signed_in(profile: &str) -> Self {
+        Error::NotSignedIn(format!(
+            "not signed in to profile `{profile}`; run `outpost login`"
+        ))
+    }
+
+    pub fn exit_code(&self) -> i32 {
+        match self {
+            Error::NotSignedIn(_) | Error::InvalidClient => 3,
+            Error::Network(_) => 6,
+            Error::Config(_) | Error::Server(_) | Error::Other(_) => 1,
+        }
+    }
+}
+
+impl From<reqwest::Error> for Error {
+    fn from(e: reqwest::Error) -> Self {
+        if e.is_decode() {
+            Error::Server(format!("unexpected response: {e}"))
+        } else {
+            Error::Network(e.to_string())
+        }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Self {
+        Error::Other(e.into())
+    }
+}

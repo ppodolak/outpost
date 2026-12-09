@@ -1,0 +1,558 @@
+//! Sign-in against the authentik native client (ADR-0004): authorization code
+//! with PKCE and a loopback redirect, device-code fallback, refresh, revoke.
+//! Every endpoint comes from OIDC discovery.
+
+use std::collections::HashMap;
+use std::process::{Command, Stdio};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use reqwest::Url;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+use crate::config::Resolved;
+use crate::creds::{self, Tokens};
+use crate::{Error, Result};
+
+const SCOPES: &str = "openid email profile offline_access";
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+/// Refresh this long before the access token expires.
+const REFRESH_SKEW: u64 = 60;
+
+#[derive(Debug, Deserialize)]
+pub struct Discovery {
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub device_authorization_endpoint: Option<String>,
+    pub revocation_endpoint: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct TokenResponse {
+    access_token: String,
+    refresh_token: Option<String>,
+    expires_in: Option<u64>,
+    id_token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OAuthError {
+    error: String,
+    error_description: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DeviceAuthorization {
+    device_code: String,
+    user_code: String,
+    verification_uri: String,
+    verification_uri_complete: Option<String>,
+    expires_in: u64,
+    interval: Option<u64>,
+}
+
+pub struct Oidc {
+    http: reqwest::Client,
+    profile: String,
+    disc: Discovery,
+    client_id: String,
+    client_secret: String,
+}
+
+/// HTTPS everywhere except a local development issuer.
+fn ensure_secure(url: &str) -> Result<()> {
+    let ok = url.starts_with("https://")
+        || url.starts_with("http://localhost")
+        || url.starts_with("http://127.0.0.1");
+    if ok {
+        Ok(())
+    } else {
+        Err(Error::Config(format!(
+            "refusing to send credentials to non-HTTPS URL {url}"
+        )))
+    }
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn random_token(bytes: usize) -> String {
+    let mut buf = vec![0u8; bytes];
+    getrandom::fill(&mut buf).expect("OS random number generator");
+    URL_SAFE_NO_PAD.encode(buf)
+}
+
+fn pkce_challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
+}
+
+/// Email from the ID token, for display only. The token came straight from
+/// the token endpoint over TLS; Inbox verifies the access token itself.
+fn email_from_id_token(id_token: &str) -> Option<String> {
+    let payload = URL_SAFE_NO_PAD.decode(id_token.split('.').nth(1)?).ok()?;
+    let claims: serde_json::Value = serde_json::from_slice(&payload).ok()?;
+    claims.get("email")?.as_str().map(str::to_owned)
+}
+
+fn map_oauth_error(profile: &str, e: OAuthError) -> Error {
+    match e.error.as_str() {
+        "invalid_client" | "unauthorized_client" => Error::InvalidClient,
+        "invalid_grant" => Error::not_signed_in(profile),
+        _ => Error::Server(match e.error_description {
+            Some(d) => format!("{}: {d}", e.error),
+            None => e.error,
+        }),
+    }
+}
+
+/// Client secret, first match wins: env var, `client_secret_command`, keyring.
+pub async fn client_secret(resolved: &Resolved) -> Result<Option<String>> {
+    if let Some(s) = std::env::var("OUTPOST_CLIENT_SECRET")
+        .ok()
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Some(s));
+    }
+    if let Some(argv) = &resolved.profile.client_secret_command {
+        let (program, args) = argv
+            .split_first()
+            .ok_or_else(|| Error::Config("client_secret_command is empty".into()))?;
+        let out = tokio::process::Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stderr(Stdio::inherit())
+            .output()
+            .await
+            .map_err(|e| Error::Config(format!("client_secret_command `{program}`: {e}")))?;
+        if !out.status.success() {
+            return Err(Error::Config(format!(
+                "client_secret_command `{program}` exited with {}",
+                out.status
+            )));
+        }
+        let secret = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if secret.is_empty() {
+            return Err(Error::Config(format!(
+                "client_secret_command `{program}` printed nothing"
+            )));
+        }
+        return Ok(Some(secret));
+    }
+    creds::load(creds::secret_account(&resolved.name)).await
+}
+
+/// False when a browser on this machine cannot be expected to reach us.
+pub fn can_open_browser() -> bool {
+    if std::env::var_os("BROWSER").is_some() {
+        return true;
+    }
+    if std::env::var_os("SSH_CONNECTION").is_some() {
+        return false;
+    }
+    if cfg!(target_os = "linux") {
+        return std::env::var_os("DISPLAY").is_some()
+            || std::env::var_os("WAYLAND_DISPLAY").is_some();
+    }
+    true
+}
+
+pub fn open_browser(url: &str) -> bool {
+    let opener = std::env::var("BROWSER").unwrap_or_else(|_| {
+        if cfg!(target_os = "macos") {
+            "open"
+        } else {
+            "xdg-open"
+        }
+        .to_owned()
+    });
+    Command::new(opener)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+impl Oidc {
+    pub async fn discover(
+        http: reqwest::Client,
+        resolved: &Resolved,
+        client_secret: String,
+    ) -> Result<Self> {
+        let issuer = resolved.profile.auth_issuer.trim_end_matches('/');
+        ensure_secure(issuer)?;
+        let disc: Discovery = http
+            .get(format!("{issuer}/.well-known/openid-configuration"))
+            .send()
+            .await?
+            .error_for_status()
+            .map_err(|e| Error::Config(format!("OIDC discovery at {issuer} failed: {e}")))?
+            .json()
+            .await?;
+        ensure_secure(&disc.token_endpoint)?;
+        Ok(Self {
+            http,
+            profile: resolved.name.clone(),
+            disc,
+            client_id: resolved.profile.client_id.clone(),
+            client_secret,
+        })
+    }
+
+    /// Ok(Err(_)) is an OAuth error answer; Err(_) is a transport failure.
+    async fn token_request(&self, form: &[(&str, &str)]) -> Result<Result<Tokens, OAuthError>> {
+        let mut body = vec![
+            ("client_id", self.client_id.as_str()),
+            ("client_secret", self.client_secret.as_str()),
+        ];
+        body.extend_from_slice(form);
+        let resp = self
+            .http
+            .post(&self.disc.token_endpoint)
+            .form(&body)
+            .send()
+            .await?;
+        if resp.status().is_server_error() {
+            return Err(Error::Network(format!(
+                "token endpoint answered {}",
+                resp.status()
+            )));
+        }
+        if !resp.status().is_success() {
+            return Ok(Err(resp.json::<OAuthError>().await?));
+        }
+        let t: TokenResponse = resp.json().await?;
+        Ok(Ok(Tokens {
+            email: t.id_token.as_deref().and_then(email_from_id_token),
+            access_token: t.access_token,
+            refresh_token: t.refresh_token,
+            expires_at: now() + t.expires_in.unwrap_or(300),
+        }))
+    }
+
+    async fn token(&self, form: &[(&str, &str)]) -> Result<Tokens> {
+        self.token_request(form)
+            .await?
+            .map_err(|e| map_oauth_error(&self.profile, e))
+    }
+
+    /// Browser sign-in. `Ok(None)` when the browser could not be opened, so
+    /// the caller can fall back to the device flow.
+    pub async fn login_loopback(&self) -> Result<Option<Tokens>> {
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let redirect = format!(
+            "http://127.0.0.1:{}/callback",
+            listener.local_addr()?.port()
+        );
+        let verifier = random_token(32);
+        let state = random_token(16);
+
+        let mut url = Url::parse(&self.disc.authorization_endpoint)
+            .map_err(|e| Error::Config(format!("authorization endpoint: {e}")))?;
+        url.query_pairs_mut()
+            .append_pair("response_type", "code")
+            .append_pair("client_id", &self.client_id)
+            .append_pair("redirect_uri", &redirect)
+            .append_pair("scope", SCOPES)
+            .append_pair("state", &state)
+            .append_pair("code_challenge", &pkce_challenge(&verifier))
+            .append_pair("code_challenge_method", "S256");
+
+        if !open_browser(url.as_str()) {
+            return Ok(None);
+        }
+        eprintln!("Waiting for sign-in in the browser. If nothing opened, visit:\n  {url}");
+
+        let code = tokio::time::timeout(LOGIN_TIMEOUT, wait_for_code(&listener, &state))
+            .await
+            .map_err(|_| Error::Config("timed out waiting for the browser sign-in".into()))??;
+
+        self.token(&[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", &redirect),
+            ("code_verifier", &verifier),
+        ])
+        .await
+        .map(Some)
+    }
+
+    /// RFC 8628 device authorization grant.
+    pub async fn login_device(&self) -> Result<Tokens> {
+        let endpoint = self.disc.device_authorization_endpoint.as_deref().ok_or_else(|| {
+            Error::Config("the issuer offers no device authorization endpoint; device-code sign-in is not enabled".into())
+        })?;
+        ensure_secure(endpoint)?;
+        let resp = self
+            .http
+            .post(endpoint)
+            .form(&[
+                ("client_id", self.client_id.as_str()),
+                ("client_secret", self.client_secret.as_str()),
+                ("scope", SCOPES),
+            ])
+            .send()
+            .await?;
+        if !resp.status().is_success() {
+            return Err(map_oauth_error(&self.profile, resp.json().await?));
+        }
+        let d: DeviceAuthorization = resp.json().await?;
+        eprintln!(
+            "To sign in, open {} and enter the code: {}",
+            d.verification_uri, d.user_code
+        );
+        if let Some(complete) = &d.verification_uri_complete {
+            eprintln!("Or open: {complete}");
+        }
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(d.expires_in);
+        let mut interval = d.interval.unwrap_or(5);
+        loop {
+            tokio::time::sleep(Duration::from_secs(interval)).await;
+            if tokio::time::Instant::now() >= deadline {
+                return Err(Error::Config(
+                    "the device code expired; run `outpost login` again".into(),
+                ));
+            }
+            let polled = self
+                .token_request(&[
+                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+                    ("device_code", &d.device_code),
+                ])
+                .await?;
+            match polled {
+                Ok(tokens) => return Ok(tokens),
+                Err(e) if e.error == "authorization_pending" => {}
+                Err(e) if e.error == "slow_down" => interval += 5,
+                Err(e) if e.error == "access_denied" => {
+                    return Err(Error::Config("sign-in was denied".into()));
+                }
+                Err(e) if e.error == "expired_token" => {
+                    return Err(Error::Config(
+                        "the device code expired; run `outpost login` again".into(),
+                    ));
+                }
+                Err(e) => return Err(map_oauth_error(&self.profile, e)),
+            }
+        }
+    }
+
+    pub async fn refresh(&self, refresh_token: &str) -> Result<Tokens> {
+        let mut t = self
+            .token(&[
+                ("grant_type", "refresh_token"),
+                ("refresh_token", refresh_token),
+            ])
+            .await?;
+        if t.refresh_token.is_none() {
+            t.refresh_token = Some(refresh_token.to_owned());
+        }
+        Ok(t)
+    }
+
+    /// Best effort: a failed revoke must not block logout.
+    pub async fn revoke(&self, refresh_token: &str) {
+        let Some(endpoint) = &self.disc.revocation_endpoint else {
+            return;
+        };
+        let form = [
+            ("client_id", self.client_id.as_str()),
+            ("client_secret", self.client_secret.as_str()),
+            ("token", refresh_token),
+            ("token_type_hint", "refresh_token"),
+        ];
+        if let Err(e) = self.http.post(endpoint).form(&form).send().await {
+            tracing::debug!("token revocation failed: {e}");
+        }
+    }
+}
+
+async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
+    loop {
+        let (mut stream, _) = listener.accept().await?;
+        let mut buf = vec![0u8; 8192];
+        let n = stream.read(&mut buf).await?;
+        let request = String::from_utf8_lossy(&buf[..n]);
+        let target = request.split_whitespace().nth(1).unwrap_or("/");
+        let query: HashMap<String, String> = Url::parse(&format!("http://127.0.0.1{target}"))
+            .map(|u| {
+                if u.path() == "/callback" {
+                    u.query_pairs().into_owned().collect()
+                } else {
+                    HashMap::new()
+                }
+            })
+            .unwrap_or_default();
+
+        // Anything that is not our callback (favicon, a stray request, a
+        // forged state) is answered and ignored; we keep waiting.
+        if query.get("state").map(String::as_str) != Some(state) {
+            respond(&mut stream, "404 Not Found", "Not found.").await;
+            continue;
+        }
+        if let Some(err) = query.get("error") {
+            respond(
+                &mut stream,
+                "400 Bad Request",
+                "Sign-in failed. You can close this tab.",
+            )
+            .await;
+            let desc = query
+                .get("error_description")
+                .map(String::as_str)
+                .unwrap_or("");
+            return Err(Error::Server(format!("sign-in failed: {err} {desc}")));
+        }
+        if let Some(code) = query.get("code") {
+            respond(
+                &mut stream,
+                "200 OK",
+                "Signed in to outpost. You can close this tab.",
+            )
+            .await;
+            return Ok(code.clone());
+        }
+        respond(&mut stream, "400 Bad Request", "Missing code.").await;
+    }
+}
+
+async fn respond(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
+    let msg = format!(
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    let _ = stream.write_all(msg.as_bytes()).await;
+}
+
+/// A valid access token for the profile, refreshing when it is about to
+/// expire or when `force_refresh` is set (after a 401).
+pub async fn access_token(
+    http: &reqwest::Client,
+    resolved: &Resolved,
+    force_refresh: bool,
+) -> Result<String> {
+    if let Some(t) = std::env::var("OUTPOST_TOKEN")
+        .ok()
+        .filter(|t| !t.is_empty())
+    {
+        return if force_refresh {
+            Err(Error::NotSignedIn(
+                "OUTPOST_TOKEN was rejected or has expired".into(),
+            ))
+        } else {
+            Ok(t)
+        };
+    }
+    let name = &resolved.name;
+    let tokens = creds::load_tokens(name)
+        .await?
+        .ok_or_else(|| Error::not_signed_in(name))?;
+    if !force_refresh && tokens.expires_at > now() + REFRESH_SKEW {
+        return Ok(tokens.access_token);
+    }
+    let refresh_token = tokens
+        .refresh_token
+        .ok_or_else(|| Error::not_signed_in(name))?;
+    let secret = client_secret(resolved).await?.ok_or(Error::InvalidClient)?;
+    let oidc = Oidc::discover(http.clone(), resolved, secret).await?;
+    match oidc.refresh(&refresh_token).await {
+        Ok(fresh) => {
+            creds::save_tokens(name, &fresh).await?;
+            Ok(fresh.access_token)
+        }
+        Err(e @ Error::NotSignedIn(_)) => {
+            creds::delete(name.clone()).await?;
+            Err(e)
+        }
+        Err(e) => Err(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_rfc7636_vector() {
+        // RFC 7636 appendix B.
+        assert_eq!(
+            pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+        );
+    }
+
+    #[test]
+    fn email_from_unsigned_payload() {
+        let payload = URL_SAFE_NO_PAD.encode(br#"{"email":"a@b.c"}"#);
+        assert_eq!(
+            email_from_id_token(&format!("h.{payload}.s")).as_deref(),
+            Some("a@b.c")
+        );
+        assert_eq!(email_from_id_token("garbage"), None);
+    }
+
+    #[test]
+    fn oauth_errors_map_to_exit_codes() {
+        let e = |error: &str| OAuthError {
+            error: error.into(),
+            error_description: None,
+        };
+        assert!(matches!(
+            map_oauth_error("p", e("invalid_client")),
+            Error::InvalidClient
+        ));
+        assert!(matches!(
+            map_oauth_error("p", e("invalid_grant")),
+            Error::NotSignedIn(_)
+        ));
+        assert!(matches!(
+            map_oauth_error("p", e("server_error")),
+            Error::Server(_)
+        ));
+    }
+
+    #[test]
+    fn insecure_issuer_refused() {
+        assert!(ensure_secure("http://auth.example").is_err());
+        assert!(ensure_secure("http://localhost:9000/x").is_ok());
+        assert!(ensure_secure("https://auth.example").is_ok());
+    }
+
+    #[tokio::test]
+    async fn loopback_ignores_wrong_state_then_accepts_code() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let waiter = tokio::spawn(async move { wait_for_code(&listener, "good").await });
+        let get = |path: String| async move {
+            let mut s = tokio::net::TcpStream::connect(("127.0.0.1", port))
+                .await
+                .unwrap();
+            s.write_all(format!("GET {path} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).await.unwrap();
+            out
+        };
+        assert!(
+            get("/callback?code=evil&state=bad".into())
+                .await
+                .starts_with("HTTP/1.1 404")
+        );
+        assert!(
+            get("/callback?code=c0de&state=good".into())
+                .await
+                .starts_with("HTTP/1.1 200")
+        );
+        assert_eq!(waiter.await.unwrap().unwrap(), "c0de");
+    }
+}

@@ -1,0 +1,157 @@
+# outpost — implementation plan
+
+- **Status:** M0 in progress
+- **Date:** 2026-12-09
+- **Decisions:** `docs/adr/` (0001–0013)
+
+Each milestone ends in something a person can use. A milestone is done when
+its acceptance checks pass on macOS and Linux in CI and by hand against a
+non-production Inbox environment.
+
+## Prerequisites (authentik admin; no Inbox change)
+
+| # | Prerequisite | Needed by | ADR |
+|---|---|---|---|
+| P1 | Native client in the dev environment allows loopback redirect regex, device-code flow and refresh tokens | M1 | 0004 |
+| P2 | Client id + secret handed to developers | M1 | 0004 |
+| P3 | Same settings on staging, then prod | M5 (beta), M7 (release) | 0004 |
+| P4 | GraphQL introspection available to signed-in users | M0 | 0003 |
+
+## M0 — Foundations and risk spikes (≈1 week)
+
+| # | Task | State |
+|---|---|---|
+| 1 | Cargo workspace (`outpost-core`, `outpost`), toolchain pin, `rustfmt`, `clippy`, `cargo deny`, GitHub Actions (macOS, Linux, static musl check) | done; CI not yet run on GitHub |
+| 2 | Config + profiles, keyring/file credentials, loopback PKCE + device-code login, refresh, logout, `whoami`, `config path/show` | done; unit-tested, not yet run against authentik (needs P1, P2) |
+| 3 | Spike S1 — Socket.IO: own websocket-only Engine.IO 4 client (`rust_socketio` needs OpenSSL) | done against a socket.io 4.8 server: auth, events, ping/pong, reconnect, refused token → exit 3. Not yet against Inbox |
+| 4 | Spike S2 — sign-in against a real authentik native client | blocked on P1, P2 |
+| 5 | `outpost debug socket`, `outpost debug schema` (introspection, pruning, no descriptions) | done; schema not yet fetched (needs P2, P4) |
+| 6 | First committed operation + `graphql_client` codegen | after the first schema fetch |
+| 7 | Private notes mapping MVP features to operations and socket events, kept outside the repo | after S2 |
+
+Accept: CI green; both spikes demoed against a non-production Inbox; every MVP
+feature mapped to operations.
+
+## M1 — Sign in, config, cache skeleton (≈1 week)
+
+- Config loading, built-in profiles, precedence, `outpost config` (ADR-0007).
+- `outpost login [--device]`, `logout`, `whoami`; keyring + 0600 fallback;
+  refresh logic; client secret from env / command / keyring prompt;
+  `client_secret` in config refused; `OUTPOST_TOKEN` (ADR-0004, 0005).
+- GraphQL client with auth retry and error → exit-code mapping (ADR-0011).
+- SQLite open/migrate/rebuild, `outpost cache clear` (ADR-0006).
+- Logging to state dir with token redaction.
+
+Accept: login works in browser and over SSH (device); expired access token
+refreshes transparently; `invalid_grant` signs out with exit 3; network down
+never signs out; wrong secret gives a clear `invalid_client` message; keyring absent on headless Linux falls back with notice.
+
+## M2 — Team Chat read path, TUI shell (≈2 weeks)
+
+- Core: channels/DMs, users, messages paging, read state, counters into cache.
+- Realtime: socket task, typed events, upsert, resync after reconnect.
+- TUI: loop, `App`/`Action`/`Effect`, layout, sidebar with unread, message
+  list with scroll, Normal mode keys, `?` help, terminal hygiene (panic hook,
+  signals, suspend) (ADR-0008).
+- Renderer v1: markdown, mentions, emoji, links, control-sequence stripping
+  (ADR-0009).
+- Commands: `chat channels`, `chat read`, `unread`.
+
+Accept: start shows cached data in < 200 ms then syncs; a message sent from
+the web app appears live; kill network → status shows offline/stale → restore
+→ missed messages appear; hostile escape-sequence message renders inert.
+
+## M3 — Team Chat write path (≈2 weeks)
+
+- Composer inline + `$EDITOR`, drafts, completions (ADR-0010).
+- Send with outbox + reconciliation; edit, delete, pin/unpin, pins view.
+- Threads pane: open, read, reply.
+- Reactions: picker, add/remove, live updates.
+- Typing (send throttled, show with expiry), presence display, `:status`.
+- Attachments: upload (`:attach`), download, open with OS opener.
+- Commands: `chat send|react|edit|delete|pin`, `status`, `download`.
+
+Accept: every Team Chat MVP feature in ADR-0001 works from TUI and command;
+send while offline queues and delivers on reconnect exactly once; drafts
+survive quit.
+
+## M4 — Help Desk (≈2–3 weeks)
+
+- Core: inboxes, conversation list with status/assignee/tag filters, thread,
+  status changes, assign, tags (cache + socket updates).
+- Desk tab layout and keys (`s`/`c`/`O`/`A`/`t`/`n`/`r`/`R`).
+- HTML email rendering with quote collapsing.
+- `$EDITOR` header-block composer: reply, reply-all, note, forward, new email,
+  attachments; confirm step.
+- Commands: `desk inboxes|list|read|reply|note|forward|send|set`, `search`.
+
+Accept: a support person can triage a day's queue without the web app;
+replies arrive in the customer's mailbox with correct threading; notes never
+leave as email (checked with a test mailbox on staging).
+
+## M5 — Hardening and beta (≈1–2 weeks)
+
+- Local FTS search + server search in TUI.
+- Narrow-terminal layouts (80×24), 16-color and `NO_COLOR` passes.
+- Error states everywhere (permission denied, deleted conversation, rate
+  limit) with readable messages.
+- JSON output docs in `docs/json-schema/`; parity table test (ADR-0011).
+- Schema drift check before each release (ADR-0003).
+- Staging settings (P3); internal beta on staging.
+
+Accept: beta users run it a week as their main chat; crash rate zero in logs;
+all `--json` outputs validated against the documented schemas in tests.
+
+## M6 — Distribution (≈1 week, can overlap M5)
+
+- `cargo-dist` release workflow: 4 targets, musl static, checksums.
+- `install.sh`, Homebrew tap, crates.io name, `--version` with schema commit.
+- macOS signing/notarization when credentials exist.
+- README: install, login, keymap, config reference.
+
+Accept: fresh macOS and fresh Ubuntu/Alpine VMs install via each channel and
+run `outpost login`.
+
+## M7 — v1.0 release
+
+Prod settings (P3), CHANGELOG, tag `v1.0.0`.
+
+## Post-MVP milestones (ADR-0013), suggested order
+
+| Order | Milestone | Why this order |
+|---|---|---|
+| P1 | Fuzzy switcher + hotlist | Biggest daily-speed win, no new dependencies on backend |
+| P2 | Desktop notifications + DND/quiet hours | Makes outpost viable as the only chat client |
+| P3 | `outpost watch` NDJSON + scripting hooks | Reuses the core bus; unlocks automation |
+| P4 | Themes | Small, cosmetic |
+| P5 | Inline images | Terminal-protocol work; valuable but niche |
+| P6 | Multi-workspace | Storage keys ready since MVP; UI switching + N sockets |
+| P7 | AI teammate (`:ai`, Desk reply suggestions) | Depends on agent APIs that change fastest in Inbox |
+
+Additional suggestions not yet decided (candidates for later ADRs):
+
+- **emacs keymap preset** — table only, cheap once remapping exists.
+- **`outpost watch --api-key`** on public `/v1/events` for bots/CI without a
+  person signing in.
+- **Message reminders / "remind me"** — Inbox has `messageReminder` schema.
+- **Saved searches / custom sidebar sections** (pinned channels, filters).
+- **tmux/status-line integration:** `outpost unread --format '{mentions}'`
+  for shell prompts and tmux status bars.
+- **Mark-as-read policy options** (on view / on scroll to bottom / manual).
+
+## Risks
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| Own Socket.IO client misses protocol cases (binary events, namespaces) | Some realtime events lost | Tested against socket.io 4.8; unsupported packets logged; resync after reconnect |
+| Internal GraphQL/socket changes break outpost | Users broken after Inbox deploy | Vendored schema, drift job, tolerant event decode + resync, fast patch releases |
+| authentik device flow not enabled per environment | SSH users cannot log in | P1/P3 include device flow; loopback works over SSH port-forward as workaround |
+| Shared client secret leaks or is rotated | Every outpost install (and mobile) affected | Secret only via env/command/keyring; README warning; supersede ADR-0004 with a public client when Inbox allows it |
+| Scope (both areas + full MVP) slips | Late v1 | Milestones are each shippable; beta after M4 even if M5 polish continues |
+| Terminal differences (macOS Terminal vs kitty vs tmux) | Rendering bugs | Test matrix: Terminal.app, iTerm2, kitty, alacritty, gnome-terminal, tmux, screen |
+| Personal data in local cache | Privacy | 0600 files, delete on logout, retention limits |
+
+## Rough total
+
+MVP (M0–M7): ≈10–13 weeks for one developer. Post-MVP: ≈1 week per item,
+inline images and multi-workspace ≈2 each.

@@ -1,0 +1,16 @@
+[package]
+name = "outpost"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "outpost"
+path = "src/main.rs"
+
+[dependencies]
+outpost-core.workspace = true
+anyhow.workspace = true
+tokio.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive"] }
