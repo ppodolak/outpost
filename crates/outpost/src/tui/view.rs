@@ -3,7 +3,6 @@
 
 use std::sync::OnceLock;
 
-use chrono::{DateTime, Local, TimeZone};
 use outpost_core::model::*;
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -63,28 +62,29 @@ fn panel(title: Line<'static>, focused: bool) -> Block<'static> {
         .title(title)
 }
 
-fn now() -> i64 {
-    Local::now().timestamp()
+pub fn now() -> i64 {
+    jiff::Timestamp::now().as_second()
 }
 
-fn local(ts: i64) -> DateTime<Local> {
-    Local
-        .timestamp_opt(ts, 0)
-        .single()
-        .unwrap_or_else(Local::now)
+fn local(ts: i64) -> jiff::ZonedDateTime {
+    jiff::Timestamp::from_second(ts)
+        .unwrap_or_else(|_| jiff::Timestamp::now())
+        .to_zoned_datetime(jiff::tz::TimeZone::system())
 }
 
 fn clock(ts: i64) -> String {
-    local(ts).format("%H:%M").to_string()
+    local(ts).strftime("%H:%M").to_string()
 }
 
 fn day_label(ts: i64) -> String {
-    let d = local(ts).date_naive();
-    let today = Local::now().date_naive();
-    match (today - d).num_days() {
-        0 => "Today".into(),
-        1 => "Yesterday".into(),
-        _ => local(ts).format("%a %-d %b").to_string(),
+    let when = local(ts);
+    let today = jiff::ZonedDateTime::now().date();
+    if when.date() == today {
+        "Today".into()
+    } else if today.yesterday().is_ok_and(|y| y == when.date()) {
+        "Yesterday".into()
+    } else {
+        when.strftime("%a %-d %b").to_string()
     }
 }
 
@@ -480,7 +480,7 @@ fn message_lines(
     let body_w = width.saturating_sub(2);
     let mut prev: Option<&Message> = None;
     for (i, m) in msgs.iter().enumerate() {
-        let new_day = prev.is_none_or(|p| local(p.at).date_naive() != local(m.at).date_naive());
+        let new_day = prev.is_none_or(|p| local(p.at).date() != local(m.at).date());
         if new_day {
             let label = format!(" {} ", day_label(m.at));
             let side = width.saturating_sub(label.width()) / 2;
@@ -1149,10 +1149,7 @@ mod render_tests {
     }
 
     fn demo_app() -> App {
-        App::new(
-            outpost_core::demo::snapshot(chrono::Local::now().timestamp()),
-            true,
-        )
+        App::new(outpost_core::demo::snapshot(super::now()), true)
     }
 
     #[test]

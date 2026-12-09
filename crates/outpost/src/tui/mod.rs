@@ -17,7 +17,7 @@ use app::App;
 
 /// Runs the UI against the built-in demo backend.
 pub async fn run_demo() -> Result<()> {
-    let snapshot = demo::snapshot(chrono::Local::now().timestamp());
+    let snapshot = demo::snapshot(view::now());
     let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(64);
     let (ev_tx, ev_rx) = mpsc::channel::<Event>(256);
     tokio::spawn(demo::run(snapshot.clone(), cmd_rx, ev_tx));
