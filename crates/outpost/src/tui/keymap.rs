@@ -1,5 +1,6 @@
-//! One table of Normal-mode bindings (ADR-0008). Key handling, which-key
-//! hints, the help overlay and the palette's action entries all read it.
+//! Normal-mode bindings (ADR-0008): one action table, defaults, and user
+//! overrides from config. Key handling, which-key hints, the help overlay
+//! and the palette's action entries all read the same `Keymap`.
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use outpost_core::model::Presence;
@@ -30,6 +31,7 @@ pub enum Action {
     Palette,
     Help,
     Search,
+    Suspend,
     OpenAttachment,
     SaveAttachment,
     Quit,
@@ -48,60 +50,186 @@ pub enum Action {
     OpenTicket(usize),
 }
 
+/// Every bindable action: config name, action, help text.
+static ACTIONS: &[(&str, Action, &str)] = &[
+    ("down", Action::Down, "down"),
+    ("up", Action::Up, "up"),
+    ("top", Action::Top, "first"),
+    ("bottom", Action::Bottom, "last / follow new"),
+    ("page-down", Action::PageDown, "page down"),
+    ("page-up", Action::PageUp, "page up"),
+    ("focus-left", Action::FocusLeft, "focus left pane"),
+    ("focus-right", Action::FocusRight, "focus right pane"),
+    ("cycle-focus", Action::CycleFocus, "cycle panes"),
+    ("open", Action::Open, "open / jump / thread"),
+    ("back", Action::Back, "close / back"),
+    ("insert", Action::Insert, "write a message"),
+    ("reply-thread", Action::ReplyInThread, "reply in thread"),
+    ("command-line", Action::CommandLine, "command line"),
+    ("palette", Action::Palette, "command palette"),
+    ("help", Action::Help, "help"),
+    ("search", Action::Search, "search messages"),
+    (
+        "open-attachment",
+        Action::OpenAttachment,
+        "open attachment / image",
+    ),
+    (
+        "save-attachment",
+        Action::SaveAttachment,
+        "save attachment to Downloads",
+    ),
+    ("quit", Action::Quit, "close pane / quit"),
+    ("suspend", Action::Suspend, "suspend to shell (fg resumes)"),
+    ("tab-activity", Action::GoTab(Tab::Activity), "Activity tab"),
+    ("tab-chat", Action::GoTab(Tab::Chat), "Chat tab"),
+    ("tab-desk", Action::GoTab(Tab::Desk), "Desk tab"),
+    ("next-tab", Action::NextTab, "next tab"),
+    ("prev-tab", Action::PrevTab, "previous tab"),
+    ("next-unread", Action::NextUnread, "next unread"),
+    ("prev-unread", Action::PrevUnread, "previous unread"),
+    ("react", Action::React, "react"),
+    ("ticket-close", Action::TicketClose, "close ticket"),
+    ("ticket-snooze", Action::TicketSnooze, "snooze ticket"),
+    ("ticket-reopen", Action::TicketReopen, "reopen ticket"),
+    (
+        "ticket-assign-me",
+        Action::TicketAssignMe,
+        "assign ticket to me",
+    ),
+];
+
+/// Default Normal-mode keys (ADR-0008): key sequence, action name.
+static DEFAULTS: &[(&str, &str)] = &[
+    ("j", "down"),
+    ("down", "down"),
+    ("k", "up"),
+    ("up", "up"),
+    ("g g", "top"),
+    ("G", "bottom"),
+    ("ctrl-d", "page-down"),
+    ("ctrl-u", "page-up"),
+    ("h", "focus-left"),
+    ("l", "focus-right"),
+    ("tab", "cycle-focus"),
+    ("enter", "open"),
+    ("esc", "back"),
+    ("i", "insert"),
+    ("a", "insert"),
+    ("r", "reply-thread"),
+    (":", "command-line"),
+    ("ctrl-k", "palette"),
+    ("?", "help"),
+    ("/", "search"),
+    ("o", "open-attachment"),
+    ("D", "save-attachment"),
+    ("q", "quit"),
+    ("ctrl-z", "suspend"),
+    ("1", "tab-activity"),
+    ("2", "tab-chat"),
+    ("3", "tab-desk"),
+    ("g t", "next-tab"),
+    ("g T", "prev-tab"),
+    ("g a", "tab-activity"),
+    ("g c", "tab-chat"),
+    ("g d", "tab-desk"),
+    ("] u", "next-unread"),
+    ("[ u", "prev-unread"),
+    ("+", "react"),
+    ("c", "ticket-close"),
+    ("s", "ticket-snooze"),
+    ("O", "ticket-reopen"),
+    ("A", "ticket-assign-me"),
+];
+
+fn named(name: &str) -> Option<&'static (&'static str, Action, &'static str)> {
+    ACTIONS.iter().find(|(n, _, _)| *n == name)
+}
+
+#[derive(Debug, Clone)]
 pub struct Binding {
     /// Space-separated key names, e.g. "g g", "ctrl-k", "] u".
-    pub keys: &'static str,
+    pub keys: String,
     pub action: Action,
     pub help: &'static str,
 }
 
-const fn b(keys: &'static str, action: Action, help: &'static str) -> Binding {
-    Binding { keys, action, help }
+#[derive(Debug, Clone)]
+pub struct Keymap {
+    pub bindings: Vec<Binding>,
 }
 
-pub static BINDINGS: &[Binding] = &[
-    b("j", Action::Down, "down"),
-    b("down", Action::Down, "down"),
-    b("k", Action::Up, "up"),
-    b("up", Action::Up, "up"),
-    b("g g", Action::Top, "first"),
-    b("G", Action::Bottom, "last / follow new"),
-    b("ctrl-d", Action::PageDown, "page down"),
-    b("ctrl-u", Action::PageUp, "page up"),
-    b("h", Action::FocusLeft, "focus left pane"),
-    b("l", Action::FocusRight, "focus right pane"),
-    b("tab", Action::CycleFocus, "cycle panes"),
-    b("enter", Action::Open, "open / jump / thread"),
-    b("esc", Action::Back, "close / back"),
-    b("i", Action::Insert, "write a message"),
-    b("a", Action::Insert, "write a message"),
-    b("r", Action::ReplyInThread, "reply in thread"),
-    b(":", Action::CommandLine, "command line"),
-    b("ctrl-k", Action::Palette, "command palette"),
-    b("?", Action::Help, "help"),
-    b("/", Action::Search, "search messages"),
-    b("o", Action::OpenAttachment, "open attachment / image"),
-    b("D", Action::SaveAttachment, "save attachment to Downloads"),
-    b("q", Action::Quit, "close pane / quit"),
-    b("1", Action::GoTab(Tab::Activity), "Activity tab"),
-    b("2", Action::GoTab(Tab::Chat), "Chat tab"),
-    b("3", Action::GoTab(Tab::Desk), "Desk tab"),
-    b("g t", Action::NextTab, "next tab"),
-    b("g T", Action::PrevTab, "previous tab"),
-    b("g a", Action::GoTab(Tab::Activity), "go to Activity"),
-    b("g c", Action::GoTab(Tab::Chat), "go to Chat"),
-    b("g d", Action::GoTab(Tab::Desk), "go to Desk"),
-    b("] u", Action::NextUnread, "next unread"),
-    b("[ u", Action::PrevUnread, "previous unread"),
-    b("+", Action::React, "react"),
-    b("c", Action::TicketClose, "close ticket"),
-    b("s", Action::TicketSnooze, "snooze ticket"),
-    b("O", Action::TicketReopen, "reopen ticket"),
-    b("A", Action::TicketAssignMe, "assign ticket to me"),
-];
+impl Default for Keymap {
+    fn default() -> Self {
+        Self::with_overrides(&Default::default()).expect("default keymap is valid")
+    }
+}
+
+impl Keymap {
+    /// Defaults with the `[keys]` section of config.toml applied:
+    /// `"<keys>" = "<action>"`, or `"none"` to unbind.
+    pub fn with_overrides(
+        overrides: &std::collections::BTreeMap<String, String>,
+    ) -> Result<Self, String> {
+        let bind = |keys: &str, name: &str| -> Result<Binding, String> {
+            let (_, action, help) = named(name).ok_or_else(|| {
+                let names: Vec<&str> = ACTIONS.iter().map(|(n, _, _)| *n).collect();
+                format!(
+                    "[keys] \"{keys}\": unknown action `{name}`; known: {}",
+                    names.join(", ")
+                )
+            })?;
+            Ok(Binding {
+                keys: keys.to_owned(),
+                action: action.clone(),
+                help,
+            })
+        };
+        let mut bindings = DEFAULTS
+            .iter()
+            .map(|(k, n)| bind(k, n))
+            .collect::<Result<Vec<_>, _>>()?;
+        for (raw, name) in overrides {
+            let keys = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+            bindings.retain(|b| b.keys != keys);
+            if name != "none" {
+                bindings.push(bind(&keys, name)?);
+            }
+        }
+        // A sequence that is also a prefix of another could never complete.
+        for a in &bindings {
+            let prefix = format!("{} ", a.keys);
+            if let Some(b) = bindings.iter().find(|b| b.keys.starts_with(&prefix)) {
+                return Err(format!(
+                    "[keys]: \"{}\" blocks \"{}\"; unbind one with \"none\"",
+                    a.keys, b.keys
+                ));
+            }
+        }
+        Ok(Self { bindings })
+    }
+
+    pub fn lookup(&self, sequence: &str) -> Lookup<'_> {
+        if let Some(found) = self.bindings.iter().find(|b| b.keys == sequence) {
+            return Lookup::Action(found.action.clone());
+        }
+        let prefix = format!("{sequence} ");
+        let next: Vec<&Binding> = self
+            .bindings
+            .iter()
+            .filter(|b| b.keys.starts_with(&prefix))
+            .collect();
+        if next.is_empty() {
+            Lookup::None
+        } else {
+            Lookup::Pending(next)
+        }
+    }
+}
 
 pub fn key_name(k: &KeyEvent) -> Option<String> {
     let base = match k.code {
+        KeyCode::Char(' ') => "space".into(),
         KeyCode::Char(c) => c.to_string(),
         KeyCode::Enter => "enter".into(),
         KeyCode::Esc => "esc".into(),
@@ -130,50 +258,53 @@ pub enum Lookup<'a> {
     None,
 }
 
-pub fn lookup(sequence: &str) -> Lookup<'static> {
-    if let Some(found) = BINDINGS.iter().find(|b| b.keys == sequence) {
-        return Lookup::Action(found.action.clone());
-    }
-    let prefix = format!("{sequence} ");
-    let next: Vec<&Binding> = BINDINGS
-        .iter()
-        .filter(|b| b.keys.starts_with(&prefix))
-        .collect();
-    if next.is_empty() {
-        Lookup::None
-    } else {
-        Lookup::Pending(next)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
-    #[test]
-    fn sequences_and_prefixes() {
-        assert!(matches!(lookup("j"), Lookup::Action(Action::Down)));
-        assert!(matches!(lookup("g"), Lookup::Pending(v) if v.len() == 6));
-        assert!(matches!(lookup("g g"), Lookup::Action(Action::Top)));
-        assert!(matches!(lookup("z"), Lookup::None));
+    fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| ((*k).into(), (*v).into()))
+            .collect()
     }
 
     #[test]
-    fn no_binding_is_also_a_prefix_or_duplicate() {
-        for a in BINDINGS {
-            let prefix = format!("{} ", a.keys);
-            assert!(
-                !BINDINGS.iter().any(|b| b.keys.starts_with(&prefix)),
-                "{} shadows a sequence",
-                a.keys
-            );
-            assert_eq!(
-                BINDINGS.iter().filter(|b| b.keys == a.keys).count(),
-                1,
-                "{} bound twice",
-                a.keys
-            );
-        }
+    fn defaults_sequences_and_prefixes() {
+        let k = Keymap::default();
+        assert!(matches!(k.lookup("j"), Lookup::Action(Action::Down)));
+        assert!(matches!(k.lookup("g"), Lookup::Pending(v) if v.len() == 6));
+        assert!(matches!(k.lookup("g g"), Lookup::Action(Action::Top)));
+        assert!(matches!(k.lookup("z"), Lookup::None));
+        let mut seen = std::collections::HashSet::new();
+        assert!(
+            k.bindings.iter().all(|b| seen.insert(b.keys.clone())),
+            "duplicate default key"
+        );
+    }
+
+    #[test]
+    fn overrides_rebind_unbind_and_report_errors() {
+        let k = Keymap::with_overrides(&map(&[
+            ("ctrl-p", "palette"),
+            ("q", "none"),
+            ("space  f", "search"),
+        ]))
+        .unwrap();
+        assert!(matches!(
+            k.lookup("ctrl-p"),
+            Lookup::Action(Action::Palette)
+        ));
+        assert!(matches!(k.lookup("q"), Lookup::None));
+        assert!(matches!(
+            k.lookup("space f"),
+            Lookup::Action(Action::Search)
+        ));
+        let err = Keymap::with_overrides(&map(&[("x", "explode")])).unwrap_err();
+        assert!(err.contains("unknown action `explode`"), "{err}");
+        let err = Keymap::with_overrides(&map(&[("g", "help")])).unwrap_err();
+        assert!(err.contains("blocks"), "{err}");
     }
 
     #[test]

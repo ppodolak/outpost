@@ -39,13 +39,11 @@ pub async fn run_demo() -> Result<()> {
         .as_ref()
         .and_then(|c| c.drafts().ok())
         .unwrap_or_default();
-    run(
-        App::new(snapshot, true).with_drafts(drafts),
-        cache,
-        cmd_tx,
-        ev_rx,
-    )
-    .await
+    // Config is optional for the demo, but key overrides apply and errors are reported.
+    let keys = outpost_core::config::load()?.keys;
+    let mut app = App::new(snapshot, true).with_drafts(drafts);
+    app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
+    run(app, cache, cmd_tx, ev_rx).await
 }
 
 async fn run(
@@ -56,7 +54,12 @@ async fn run(
 ) -> Result<()> {
     // `init` enters the alternate screen and raw mode and installs a panic
     // hook that restores the terminal before the panic message prints.
-    let mut terminal = ratatui::init();
+    if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        return Err(outpost_core::Error::Config(
+            "the full-screen client needs a terminal; use the subcommands in scripts".into(),
+        ));
+    }
+    let mut terminal = ratatui::try_init()?;
     // Graphics detection queries the terminal, so it runs before input is read.
     let mut media = Media::new(Media::detect(), app.demo);
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
@@ -120,6 +123,10 @@ async fn run(
         } else if app.search_request.take().is_some() {
             app.set_results(vec![]);
         }
+        if app.suspend {
+            app.suspend = false;
+            suspend(&mut terminal);
+        }
         if app.quit {
             break Ok(());
         }
@@ -160,4 +167,17 @@ fn handle_media(app: &mut App, media: &Media, req: MediaRequest) {
             Err(e) => say(app, format!("{e}")),
         },
     }
+}
+
+/// ctrl-z: give the terminal back, stop until `fg`, then take it again.
+fn suspend(terminal: &mut ratatui::DefaultTerminal) {
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+    ratatui::restore();
+    // POSIX job control: stop ourselves; `kill` returns once the shell sends SIGCONT.
+    let _ = std::process::Command::new("kill")
+        .args(["-TSTP", &std::process::id().to_string()])
+        .status();
+    *terminal = ratatui::init();
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+    let _ = terminal.clear();
 }

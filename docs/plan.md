@@ -53,14 +53,14 @@ Started early on demo data (ADR-0014), so the UI can be built and tested before 
 | Task | State |
 |---|---|
 | Demo backend (`outpost --demo`): fake workspace, a teammate who types and posts, same `Command` / `Event` types as the real backend | done |
-| TUI loop, `App` / `Action` / `Command`, terminal restore on panic, SIGTERM and SIGHUP | done; suspend (`ctrl-z`) not yet |
+| TUI loop, `App` / `Action` / `Command`, terminal restore on panic, SIGTERM and SIGHUP, `ctrl-z` suspend | done |
 | Tabs Activity / Chat / Desk with unread counts; grouped messages, day separators, reactions, reply counts, attachment chips, typing line | done |
 | Thread pane, reply in thread, reaction picker, Desk triage table + detail, ticket close/snooze/reopen/assign | done on demo data |
 | Command palette (fuzzy), which-key hints, help overlay, `:q`, `:status` | done |
-| Keymap remapping from config | todo |
-| Markdown renderer (ADR-0009): only `inline code` and mentions so far | todo |
+| Keymap remapping from config (`[keys]`), conflicts reported at start | done |
+| Markdown renderer (ADR-0009): inline styles, lists, quotes, tables, task lists, links with visible targets, highlighted code blocks, safe emoji widths, email quote collapsing | done; HTML email to text waits for live data |
 | Live backend: GraphQL queries + socket events mapped onto `Event` | blocked on P1, P2, P4 |
-| SQLite cache (ADR-0006) | todo |
+| SQLite cache (ADR-0006): snapshot, write-through events, drafts per conversation, FTS search (`/`), retention, rebuild keeping drafts | done; outbox waits for live sends |
 | Commands: `chat channels`, `chat read`, `unread` | todo |
 
 Accept: start shows cached data in < 200 ms then syncs; a message sent from
@@ -77,7 +77,10 @@ the web app appears live; kill network → status shows offline/stale → restor
 - Attachments: upload (`:attach`), download, open with OS opener.
 - Images (ADR-0015): protocol detection (kitty, iTerm2, sixel, half-blocks,
   tmux passthrough), inline thumbnails, full-screen viewer, GIF playback in
-  the viewer, disk cache with size cap.
+  the viewer — **done on demo data**. Disk cache with size cap waits for live
+  downloads.
+- Attachments: `o` open (image viewer, text preview, OS opener), `D` save to
+  Downloads, `:attach`, drag-and-drop paste — **done on demo data**.
 - Commands: `chat send|react|edit|delete|pin`, `status`, `download`.
 
 Accept: every Team Chat MVP feature in ADR-0001 works from TUI and command;

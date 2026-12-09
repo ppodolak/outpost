@@ -42,8 +42,9 @@ theme = "default"
 time_format = "%H:%M"
 mark_read_on_view = true
 
-[keys.normal]             # overrides, see ADR-0008
-"ctrl-k" = "switcher"
+[keys]                    # Normal-mode overrides, see ADR-0008
+"ctrl-p" = "palette"      # action names: `outpost` prints them on a typo
+"q" = "none"              # unbind
 
 [compose]
 editor = ""               # empty = $VISUAL, then $EDITOR, then vi

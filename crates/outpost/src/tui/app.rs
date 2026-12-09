@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use outpost_core::model::*;
 
-use super::keymap::{self, Action, Binding, Lookup, Tab};
+use super::keymap::{self, Action, Binding, Keymap, Lookup, Tab};
 
 pub const REACTIONS: [&str; 8] = ["👍", "🎉", "😂", "👀", "🚀", "✅", "🙏", "🔥"];
 const TYPING_FOR: Duration = Duration::from_secs(5);
@@ -73,7 +73,7 @@ pub enum Focus {
 
 pub struct PaletteItem {
     pub label: String,
-    pub hint: &'static str,
+    pub hint: String,
     pub action: Action,
 }
 
@@ -102,6 +102,9 @@ pub struct App {
     pub typing: BTreeMap<Id, Vec<(Id, Instant)>>,
     pub flash: Option<(String, Instant)>,
     pub quit: bool,
+    /// Set by ctrl-z; the run loop hands the terminal back to the shell.
+    pub suspend: bool,
+    pub keymap: Keymap,
     /// Unsent text per conversation key (channel, or channel/thread root).
     pub drafts: BTreeMap<String, String>,
     composer_key: String,
@@ -143,6 +146,8 @@ impl App {
             typing: BTreeMap::new(),
             flash: None,
             quit: false,
+            suspend: false,
+            keymap: Keymap::default(),
             drafts: BTreeMap::new(),
             composer_key: String::new(),
             dirty_drafts: Vec::new(),
@@ -299,11 +304,11 @@ impl App {
             .unwrap_or_default()
     }
 
-    pub fn which_key(&self) -> Vec<&'static Binding> {
+    pub fn which_key(&self) -> Vec<&Binding> {
         if self.pending.is_empty() {
             return vec![];
         }
-        match keymap::lookup(&self.pending.join(" ")) {
+        match self.keymap.lookup(&self.pending.join(" ")) {
             Lookup::Pending(next) => next,
             _ => vec![],
         }
@@ -318,14 +323,14 @@ impl App {
             };
             items.push(PaletteItem {
                 label,
-                hint,
+                hint: hint.into(),
                 action: Action::OpenChannel(i),
             });
         }
         for (i, t) in self.visible_tickets().iter().enumerate() {
             items.push(PaletteItem {
                 label: format!("{} — {}", t.subject, t.customer),
-                hint: "ticket",
+                hint: "ticket".into(),
                 action: Action::OpenTicket(i),
             });
         }
@@ -336,12 +341,12 @@ impl App {
         ] {
             items.push(PaletteItem {
                 label: format!("Set status: {label}"),
-                hint: "action",
+                hint: "action".into(),
                 action: Action::SetPresence(presence),
             });
         }
         let mut seen = Vec::new();
-        for b in keymap::BINDINGS {
+        for b in &self.keymap.bindings {
             let useful = !matches!(
                 b.action,
                 Action::Up
@@ -355,7 +360,7 @@ impl App {
                 seen.push(b.help);
                 items.push(PaletteItem {
                     label: capitalise(b.help),
-                    hint: b.keys,
+                    hint: b.keys.clone(),
                     action: b.action.clone(),
                 });
             }
@@ -407,7 +412,7 @@ impl App {
             return vec![];
         }
         self.pending.push(name);
-        match keymap::lookup(&self.pending.join(" ")) {
+        match self.keymap.lookup(&self.pending.join(" ")) {
             Lookup::Action(a) => {
                 self.pending.clear();
                 self.apply(a)
@@ -871,6 +876,7 @@ impl App {
                 self.mode = Mode::Palette;
             }
             Action::Help => self.mode = Mode::Help,
+            Action::Suspend => self.suspend = true,
             Action::OpenAttachment => self.attachment_action(AttachAction::Open),
             Action::SaveAttachment => self.attachment_action(AttachAction::Save),
             Action::Search => {

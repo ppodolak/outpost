@@ -21,7 +21,7 @@ const THUMB_COLS: u16 = 40;
 
 /// Where a thumbnail goes: the first reserved line and the attachment.
 type Slot = (usize, Attachment);
-use super::keymap::{BINDINGS, Tab};
+use super::keymap::Tab;
 
 const GROUP_GAP_SECS: i64 = 5 * 60;
 const AUTHOR_COLORS: [Color; 6] = [
@@ -1027,7 +1027,7 @@ fn draw_palette(f: &mut Frame, app: &App) {
     f.render_widget(Paragraph::new(lines), list);
 }
 
-fn draw_help(f: &mut Frame, _app: &App) {
+fn draw_help(f: &mut Frame, app: &App) {
     let area = centered(f.area(), 76, 30);
     f.render_widget(Clear, area);
     let block = panel(
@@ -1038,13 +1038,13 @@ fn draw_help(f: &mut Frame, _app: &App) {
     f.render_widget(block, area);
     let mut seen = Vec::new();
     let mut entries: Vec<(String, &str)> = Vec::new();
-    for b in BINDINGS {
+    for b in &app.keymap.bindings {
         if let Some(e) = entries.iter_mut().find(|(_, h)| *h == b.help) {
             e.0 = format!("{} {}", e.0, b.keys);
             continue;
         }
         seen.push(b.help);
-        entries.push((b.keys.to_owned(), b.help));
+        entries.push((b.keys.clone(), b.help));
     }
     entries.push(("insert: enter".into(), "send"));
     entries.push(("insert: alt-enter".into(), "new line"));

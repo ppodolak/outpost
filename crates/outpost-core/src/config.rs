@@ -13,6 +13,9 @@ pub struct Config {
     pub default_profile: Option<String>,
     #[serde(default)]
     pub profiles: BTreeMap<String, Profile>,
+    /// Normal-mode key overrides: `"<keys>" = "<action>"` or `"none"` (ADR-0008).
+    #[serde(default)]
+    pub keys: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -133,6 +136,12 @@ client_id = "abc"
         .unwrap();
         let err = c.resolve_with(None, None).unwrap_err().to_string();
         assert!(err.contains("refused"), "{err}");
+    }
+
+    #[test]
+    fn key_overrides_parse() {
+        let c = parse("[keys]\n\"ctrl-p\" = \"palette\"\n\"q\" = \"none\"").unwrap();
+        assert_eq!(c.keys["ctrl-p"], "palette");
     }
 
     #[test]
