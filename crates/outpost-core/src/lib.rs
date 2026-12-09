@@ -2,6 +2,7 @@
 //! clients. The CLI and (later) the TUI are thin layers over this crate.
 
 pub mod auth;
+pub mod cache;
 pub mod config;
 pub mod creds;
 pub mod demo;

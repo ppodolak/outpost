@@ -21,6 +21,8 @@ pub enum Mode {
     Palette,
     React,
     Help,
+    Search,
+    Results,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +63,15 @@ pub struct App {
     pub typing: BTreeMap<Id, Vec<(Id, Instant)>>,
     pub flash: Option<(String, Instant)>,
     pub quit: bool,
+    /// Unsent text per conversation key (channel, or channel/thread root).
+    pub drafts: BTreeMap<String, String>,
+    composer_key: String,
+    dirty_drafts: Vec<String>,
+    pub search_query: String,
+    /// Set when the user submits a search; the run loop answers with `set_results`.
+    pub search_request: Option<String>,
+    pub results: Vec<Message>,
+    pub results_sel: usize,
 }
 
 impl App {
@@ -87,10 +98,77 @@ impl App {
             typing: BTreeMap::new(),
             flash: None,
             quit: false,
+            drafts: BTreeMap::new(),
+            composer_key: String::new(),
+            dirty_drafts: Vec::new(),
+            search_query: String::new(),
+            search_request: None,
+            results: Vec::new(),
+            results_sel: 0,
         };
         app.sort_tickets();
         app.msg_sel = app.top_level().len().saturating_sub(1);
+        app.composer_key = app.target_key();
         app
+    }
+
+    pub fn with_drafts(mut self, drafts: BTreeMap<String, String>) -> Self {
+        self.drafts = drafts;
+        self.composer = self
+            .drafts
+            .get(&self.composer_key)
+            .cloned()
+            .unwrap_or_default();
+        self
+    }
+
+    /// Where the composer sends to: the channel, or a thread in it.
+    fn target_key(&self) -> String {
+        let channel = self.current_channel().map(|c| c.id.as_str()).unwrap_or("");
+        match (&self.thread, self.focus) {
+            (Some(root), Focus::Thread) => format!("{channel}/{root}"),
+            _ => channel.to_owned(),
+        }
+    }
+
+    /// Keeps one draft per conversation: stores the composer under its key
+    /// and loads the draft of the conversation now in focus.
+    fn sync_composer(&mut self) {
+        let stored = self
+            .drafts
+            .get(&self.composer_key)
+            .map(String::as_str)
+            .unwrap_or("");
+        if stored != self.composer {
+            self.drafts
+                .insert(self.composer_key.clone(), self.composer.clone());
+            self.dirty_drafts.push(self.composer_key.clone());
+        }
+        let key = self.target_key();
+        if key != self.composer_key {
+            self.composer = self.drafts.get(&key).cloned().unwrap_or_default();
+            self.composer_key = key;
+        }
+    }
+
+    /// Drafts changed since the last call, for the cache.
+    pub fn take_dirty_drafts(&mut self) -> Vec<(String, String)> {
+        self.sync_composer();
+        let mut keys = std::mem::take(&mut self.dirty_drafts);
+        keys.sort();
+        keys.dedup();
+        keys.into_iter()
+            .map(|k| {
+                let text = self.drafts.get(&k).cloned().unwrap_or_default();
+                (k, text)
+            })
+            .collect()
+    }
+
+    pub fn set_results(&mut self, results: Vec<Message>) {
+        self.results = results;
+        self.results_sel = 0;
+        self.mode = Mode::Results;
     }
 
     // ---- derived views ----------------------------------------------------
@@ -245,7 +323,15 @@ impl App {
     // ---- input ------------------------------------------------------------
 
     pub fn on_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        let cmds = self.dispatch_key(key);
+        self.sync_composer();
+        cmds
+    }
+
+    fn dispatch_key(&mut self, key: KeyEvent) -> Vec<Command> {
         match self.mode {
+            Mode::Search => self.on_search_key(key),
+            Mode::Results => self.on_results_key(key),
             Mode::Normal => self.on_normal_key(key),
             Mode::Insert => self.on_insert_key(key),
             Mode::Command => self.on_command_key(key),
@@ -306,6 +392,43 @@ impl App {
             KeyCode::Char('u') if ctrl => self.composer.clear(),
             KeyCode::Char('c') if ctrl => self.mode = Mode::Normal,
             KeyCode::Char(c) if !ctrl => self.composer.push(c),
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn on_search_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        match key.code {
+            KeyCode::Esc => self.mode = Mode::Normal,
+            KeyCode::Backspace if self.search_query.is_empty() => self.mode = Mode::Normal,
+            KeyCode::Backspace => {
+                self.search_query.pop();
+            }
+            KeyCode::Enter if !self.search_query.trim().is_empty() => {
+                self.search_request = Some(self.search_query.trim().to_owned());
+                self.mode = Mode::Normal;
+            }
+            KeyCode::Char(c) => self.search_query.push(c),
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn on_results_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
+            KeyCode::Char('j') | KeyCode::Down => {
+                self.results_sel = (self.results_sel + 1).min(self.results.len().saturating_sub(1))
+            }
+            KeyCode::Char('k') | KeyCode::Up => {
+                self.results_sel = self.results_sel.saturating_sub(1)
+            }
+            KeyCode::Enter => {
+                self.mode = Mode::Normal;
+                if let Some(m) = self.results.get(self.results_sel).cloned() {
+                    return self.jump_to_message(&m.channel_id, &m.id);
+                }
+            }
             _ => {}
         }
         vec![]
@@ -476,6 +599,10 @@ impl App {
                 self.mode = Mode::Palette;
             }
             Action::Help => self.mode = Mode::Help,
+            Action::Search => {
+                self.search_query.clear();
+                self.mode = Mode::Search;
+            }
             Action::Quit => {
                 if self.thread.is_some() {
                     self.thread = None;
@@ -1022,6 +1149,49 @@ mod tests {
         closed.status = TicketStatus::Closed;
         a.on_event(Event::TicketUpdated(closed));
         assert!(a.ticket_sel < a.visible_tickets().len());
+    }
+
+    #[test]
+    fn drafts_follow_the_conversation() {
+        let mut a = app();
+        typed(&mut a, "i");
+        typed(&mut a, "half");
+        a.on_key(code(KeyCode::Esc));
+        typed(&mut a, "]u"); // another channel: empty composer
+        assert_eq!(a.composer, "");
+        a.apply(Action::OpenChannel(0));
+        a.on_key(code(KeyCode::Esc));
+        assert_eq!(a.composer, "half");
+        let dirty = a.take_dirty_drafts();
+        assert!(
+            dirty.contains(&("backend".to_owned(), "half".to_owned())),
+            "{dirty:?}"
+        );
+        // Sending clears the draft.
+        typed(&mut a, "i");
+        a.on_key(code(KeyCode::Enter));
+        assert!(
+            a.take_dirty_drafts()
+                .contains(&("backend".to_owned(), String::new()))
+        );
+    }
+
+    #[test]
+    fn search_request_and_jump() {
+        let mut a = app();
+        typed(&mut a, "/");
+        assert_eq!(a.mode, Mode::Search);
+        typed(&mut a, "runbook");
+        a.on_key(code(KeyCode::Enter));
+        assert_eq!(a.search_request.take().as_deref(), Some("runbook"));
+        let hit = a.data.messages["backend"]
+            .iter()
+            .find(|m| m.id == "b4r2")
+            .unwrap()
+            .clone();
+        a.set_results(vec![hit]);
+        a.on_key(code(KeyCode::Enter));
+        assert_eq!(a.thread.as_deref(), Some("b4"));
     }
 
     #[test]

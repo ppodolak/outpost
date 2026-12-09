@@ -186,6 +186,7 @@ pub fn draw(f: &mut Frame, app: &App) {
         Mode::Palette => draw_palette(f, app),
         Mode::Help => draw_help(f, app),
         Mode::React => draw_react(f, app, body),
+        Mode::Results => draw_results(f, app),
         _ => {}
     }
     draw_which_key(f, app, body);
@@ -242,7 +243,10 @@ fn presence_dot(p: Presence) -> (&'static str, Style) {
 
 fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     let (mode, color) = match app.mode {
-        Mode::Normal | Mode::Help | Mode::Palette | Mode::React => ("NORMAL", ACCENT),
+        Mode::Normal | Mode::Help | Mode::Palette | Mode::React | Mode::Results => {
+            ("NORMAL", ACCENT)
+        }
+        Mode::Search => ("SEARCH", Color::Yellow),
         Mode::Insert => ("INSERT", Color::Green),
         Mode::Command => ("COMMAND", Color::Yellow),
     };
@@ -255,6 +259,9 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
     ];
     if app.mode == Mode::Command {
         spans.push(Span::raw(format!(":{}", app.cmdline)));
+        spans.push(Span::styled("▏", fg(ACCENT)));
+    } else if app.mode == Mode::Search {
+        spans.push(Span::raw(format!("/{}", app.search_query)));
         spans.push(Span::styled("▏", fg(ACCENT)));
     } else if let Some((msg, _)) = &app.flash {
         spans.push(Span::styled(msg.clone(), fg(Color::Yellow)));
@@ -992,6 +999,64 @@ fn draw_help(f: &mut Frame, _app: &App) {
         })
         .collect();
     f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_results(f: &mut Frame, app: &App) {
+    let area = centered(f.area(), 90, 20);
+    f.render_widget(Clear, area);
+    let title = format!(
+        " {} results for “{}” · enter jump · esc close ",
+        app.results.len(),
+        app.search_query
+    );
+    let block = panel(Line::from(Span::styled(title, bold())), true);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if app.results.is_empty() {
+        f.render_widget(
+            Paragraph::new(Span::styled(" No messages match.", dim())),
+            inner,
+        );
+        return;
+    }
+    let w = inner.width as usize;
+    let lines: Vec<Line> = app
+        .results
+        .iter()
+        .enumerate()
+        .map(|(i, m)| {
+            let place = app
+                .data
+                .channels
+                .iter()
+                .find(|c| c.id == m.channel_id)
+                .map(|c| {
+                    if c.kind == ChannelKind::Direct {
+                        format!("@{}", c.name)
+                    } else {
+                        format!("#{}", c.name)
+                    }
+                })
+                .unwrap_or_default();
+            let head = format!(
+                " {:<14} {:<10} {:>6}  ",
+                truncate(&place, 14),
+                truncate(app.user_name(&m.author_id), 10),
+                ago(m.at)
+            );
+            let text = truncate(
+                &clean(&m.text).replace('\n', " "),
+                w.saturating_sub(head.width()),
+            );
+            let mut line = Line::from(vec![Span::styled(head, dim()), Span::raw(text)]);
+            if i == app.results_sel {
+                line = line.style(fg(ACCENT).add_modifier(Modifier::REVERSED));
+            }
+            line
+        })
+        .collect();
+    let offset = scroll_for(app.results_sel, lines.len(), inner.height as usize);
+    f.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), inner);
 }
 
 fn draw_react(f: &mut Frame, app: &App, body: Rect) {

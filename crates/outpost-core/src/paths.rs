@@ -27,3 +27,11 @@ pub fn state_dir() -> PathBuf {
         xdg("XDG_STATE_HOME", ".local/state").join("outpost")
     }
 }
+
+pub fn cache_dir() -> PathBuf {
+    if cfg!(target_os = "macos") {
+        home().join("Library/Caches/outpost")
+    } else {
+        xdg("XDG_CACHE_HOME", ".cache").join("outpost")
+    }
+}
