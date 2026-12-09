@@ -24,6 +24,14 @@ secret that does not exist.
   confidential client without its secret.
 - The browser is started without waiting for it to exit, so a terminal
   `$BROWSER` (lynx, w3m) cannot deadlock the loopback callback.
+- **Sign-in works like Claude's CLI.** `outpost login` opens authentik's own
+  sign-in page and listens on a one-time `http://127.0.0.1:<port>/callback`.
+  The browser lands on a "Signed in" page and the terminal continues. When no
+  local browser can be used (SSH, a browser on another computer), outpost
+  prints the address instead and, while waiting, accepts the address the
+  browser ended on (or just the code) pasted into the terminal; the `state`
+  in a pasted address must match. This replaces ADR-0004's automatic switch
+  to the device-code flow, which stays available as `outpost login --device`.
 
 ## Consequences
 

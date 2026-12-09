@@ -67,7 +67,9 @@ Exit codes: 0 ok, 2 usage, 3 not signed in, 4 not found or ambiguous,
 ## Sign in
 
 ```sh
-outpost login            # browser; falls back to a device code over SSH
+outpost login            # authentik sign-in in the browser, back to the terminal
+                         # over SSH: open the printed address anywhere, paste
+                         # the address the browser ends on back into the terminal
 outpost login --device
 outpost whoami
 outpost                  # full-screen client for the signed-in profile

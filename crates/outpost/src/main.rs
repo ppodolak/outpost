@@ -218,19 +218,11 @@ async fn login(r: &Resolved, device: bool, reset_secret: bool) -> Result<()> {
         auth::client_secret(r).await?
     };
     let oidc = auth::Oidc::discover(outpost_core::http_client(), r, secret).await?;
-    let browser = !device && auth::can_open_browser();
-    let tokens = match if browser {
-        oidc.login_loopback().await?
+    let tokens = if device {
+        oidc.login_device().await?
     } else {
-        None
-    } {
-        Some(t) => t,
-        None => {
-            if browser {
-                eprintln!("Could not open a browser; using device-code sign-in.");
-            }
-            oidc.login_device().await?
-        }
+        // Without a local browser (SSH), print the address and accept a pasted one back.
+        oidc.login_loopback(auth::can_open_browser()).await?
     };
     creds::save_tokens(&r.name, &tokens).await?;
     eprintln!(

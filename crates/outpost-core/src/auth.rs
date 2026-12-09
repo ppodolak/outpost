@@ -264,7 +264,11 @@ impl Oidc {
 
     /// Browser sign-in. `Ok(None)` when the browser could not be opened, so
     /// the caller can fall back to the device flow.
-    pub async fn login_loopback(&self) -> Result<Option<Tokens>> {
+    /// Browser sign-in, as Claude's CLI does it: authentik's page in the
+    /// browser, redirect back to a one-time loopback address. When the browser
+    /// cannot reach this machine (SSH, another computer), the user pastes the
+    /// address the browser ended on, or just the code, into the terminal.
+    pub async fn login_loopback(&self, open: bool) -> Result<Tokens> {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let redirect = format!(
             "http://127.0.0.1:{}/callback",
@@ -284,14 +288,33 @@ impl Oidc {
             .append_pair("code_challenge", &pkce_challenge(&verifier))
             .append_pair("code_challenge_method", "S256");
 
-        if !open_browser(url.as_str()).await {
-            return Ok(None);
+        let opened = open && open_browser(url.as_str()).await;
+        if opened {
+            eprintln!("Opened the browser to sign in. If it did not open, visit:\n\n  {url}\n");
+        } else {
+            eprintln!("Open this address in a browser to sign in:\n\n  {url}\n");
         }
-        eprintln!("Waiting for sign-in in the browser. If nothing opened, visit:\n  {url}");
+        let paste = std::io::IsTerminal::is_terminal(&std::io::stdin());
+        if paste {
+            eprintln!(
+                "Waiting for the browser… If it shows an error page instead of \"Signed in\" (browser on another\n\
+                 machine), copy the address from its address bar and paste it here, then press Enter:"
+            );
+        } else {
+            eprintln!("Waiting for the browser…");
+        }
 
-        let code = tokio::time::timeout(LOGIN_TIMEOUT, wait_for_code(&listener, &state))
-            .await
-            .map_err(|_| Error::Config("timed out waiting for the browser sign-in".into()))??;
+        let code = tokio::time::timeout(LOGIN_TIMEOUT, async {
+            if !paste {
+                return wait_for_code(&listener, &state).await;
+            }
+            tokio::select! {
+                code = wait_for_code(&listener, &state) => code,
+                pasted = read_pasted_line() => parse_pasted(&pasted?, &state),
+            }
+        })
+        .await
+        .map_err(|_| Error::Config("timed out waiting for the browser sign-in".into()))??;
 
         self.token(&[
             ("grant_type", "authorization_code"),
@@ -300,7 +323,6 @@ impl Oidc {
             ("code_verifier", &verifier),
         ])
         .await
-        .map(Some)
     }
 
     /// RFC 8628 device authorization grant.
@@ -440,10 +462,76 @@ async fn wait_for_code(listener: &TcpListener, state: &str) -> Result<String> {
     }
 }
 
+/// One line from the terminal, read off the async runtime.
+async fn read_pasted_line() -> Result<String> {
+    tokio::task::spawn_blocking(|| {
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line).map(|_| line)
+    })
+    .await
+    .map_err(|e| Error::Other(e.into()))?
+    .map_err(Error::from)
+}
+
+/// The authorization code from what the user pasted: the whole callback
+/// address (state checked), its query string, or the bare code.
+pub fn parse_pasted(input: &str, state: &str) -> Result<String> {
+    let input = input.trim();
+    let bad =
+        || Error::Config("that is not a sign-in address or code; run `outpost login` again".into());
+    if input.contains("code=") || input.contains("error=") {
+        let query = input.split_once('?').map(|(_, q)| q).unwrap_or(input);
+        let pairs: HashMap<String, String> = Url::parse(&format!("http://pasted/?{query}"))
+            .map(|u| u.query_pairs().into_owned().collect())
+            .map_err(|_| bad())?;
+        if let Some(err) = pairs.get("error") {
+            return Err(Error::Server(format!("sign-in failed: {err}")));
+        }
+        if pairs.get("state").is_some_and(|s| s != state) {
+            return Err(Error::Config(
+                "that address belongs to a different sign-in attempt; run `outpost login` again"
+                    .into(),
+            ));
+        }
+        return pairs
+            .get("code")
+            .filter(|c| !c.is_empty())
+            .cloned()
+            .ok_or_else(bad);
+    }
+    // A bare code: no address or query syntax.
+    if input.len() >= 8 && !input.contains(|c: char| c.is_whitespace() || "/:?&=".contains(c)) {
+        return Ok(input.to_owned());
+    }
+    Err(bad())
+}
+
+/// The page the browser shows after the redirect: plain HTML, no external assets.
+fn page(title: &str, text: &str, ok: bool) -> String {
+    let color = if ok { "#1a7f37" } else { "#b42318" };
+    format!(
+        "<!doctype html><html><head><meta charset=\"utf-8\"><title>outpost · {title}</title>\
+         <style>body{{font:16px/1.5 system-ui,sans-serif;display:grid;place-items:center;min-height:90vh;margin:0;\
+         background:#f6f7f9;color:#1f2328}}main{{background:#fff;padding:2rem 2.5rem;border-radius:12px;\
+         box-shadow:0 1px 3px #0002;max-width:28rem}}h1{{margin:0 0 .5rem;font-size:1.4rem;color:{color}}}\
+         @media(prefers-color-scheme:dark){{body{{background:#0d1117;color:#e6edf3}}main{{background:#161b22}}}}</style>\
+         </head><body><main><h1>{title}</h1><p>{text}</p></main></body></html>"
+    )
+}
+
 async fn respond(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
+    let html = match status {
+        "200 OK" => page(
+            "Signed in",
+            "You are signed in to outpost. You can close this tab and go back to the terminal.",
+            true,
+        ),
+        "400 Bad Request" => page("Sign-in failed", body, false),
+        _ => page("Not found", body, false),
+    };
     let msg = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
+        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{html}",
+        html.len()
     );
     let _ = stream.write_all(msg.as_bytes()).await;
 }
@@ -533,6 +621,26 @@ mod tests {
             map_oauth_error("p", e("server_error")),
             Error::Server(_)
         ));
+    }
+
+    #[test]
+    fn pasted_address_or_code() {
+        let ok = "http://127.0.0.1:5555/callback?code=abc123xyz&state=s1";
+        assert_eq!(parse_pasted(ok, "s1").unwrap(), "abc123xyz");
+        assert_eq!(
+            parse_pasted("  code=abc123xyz&state=s1\n", "s1").unwrap(),
+            "abc123xyz"
+        );
+        assert_eq!(parse_pasted("abc123xyz789", "s1").unwrap(), "abc123xyz789");
+        assert!(parse_pasted("http://127.0.0.1/callback?code=abc&state=other", "s1").is_err());
+        assert!(
+            parse_pasted(
+                "http://127.0.0.1/callback?error=access_denied&state=s1",
+                "s1"
+            )
+            .is_err()
+        );
+        assert!(parse_pasted("hello world", "s1").is_err());
     }
 
     #[test]
