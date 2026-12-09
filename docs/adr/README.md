@@ -19,3 +19,5 @@ ADR that supersedes the old one; accepted ADRs are not rewritten.
 | [0011](0011-scriptable-commands-and-output-contract.md) | Non-interactive commands, `--json` contract and exit codes | accepted |
 | [0012](0012-distribution-and-release.md) | Distribution — GitHub Actions, static binaries, Homebrew, cargo, install script | accepted |
 | [0013](0013-post-mvp-extensions.md) | Post-MVP extensions — direction for eight selected features | accepted |
+| [0014](0014-ui-direction.md) | UI direction — grouped messages, Activity view, palette, which-key, demo mode | accepted |
+| [0015](0015-media-emoji-images-gifs-attachments.md) | Media in the terminal — emoji, images, GIFs and attachments | accepted |

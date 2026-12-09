@@ -1,0 +1,1035 @@
+//! UI state and its update functions (ADR-0008). No terminal access here:
+//! keys and backend events go in, backend commands come out.
+
+use std::collections::BTreeMap;
+use std::time::{Duration, Instant};
+
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use outpost_core::model::*;
+
+use super::keymap::{self, Action, Binding, Lookup, Tab};
+
+pub const REACTIONS: [&str; 8] = ["👍", "🎉", "😂", "👀", "🚀", "✅", "🙏", "🔥"];
+const TYPING_FOR: Duration = Duration::from_secs(5);
+const FLASH_FOR: Duration = Duration::from_secs(4);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Normal,
+    Insert,
+    Command,
+    Palette,
+    React,
+    Help,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    Sidebar,
+    Messages,
+    Thread,
+}
+
+pub struct PaletteItem {
+    pub label: String,
+    pub hint: &'static str,
+    pub action: Action,
+}
+
+pub struct App {
+    pub data: Snapshot,
+    pub demo: bool,
+    pub tab: Tab,
+    pub mode: Mode,
+    pub focus: Focus,
+    /// Index into `data.channels`; also the open channel.
+    pub channel: usize,
+    /// Index into the open channel's top-level messages.
+    pub msg_sel: usize,
+    /// Keep the newest message selected as messages arrive.
+    pub follow: bool,
+    pub thread: Option<Id>,
+    pub thread_sel: usize,
+    pub activity_sel: usize,
+    pub ticket_sel: usize,
+    pub composer: String,
+    pub cmdline: String,
+    pub palette_query: String,
+    pub palette_sel: usize,
+    pub react_sel: usize,
+    pub pending: Vec<String>,
+    pub typing: BTreeMap<Id, Vec<(Id, Instant)>>,
+    pub flash: Option<(String, Instant)>,
+    pub quit: bool,
+}
+
+impl App {
+    pub fn new(data: Snapshot, demo: bool) -> Self {
+        let mut app = Self {
+            data,
+            demo,
+            tab: Tab::Chat,
+            mode: Mode::Normal,
+            focus: Focus::Messages,
+            channel: 0,
+            msg_sel: 0,
+            follow: true,
+            thread: None,
+            thread_sel: 0,
+            activity_sel: 0,
+            ticket_sel: 0,
+            composer: String::new(),
+            cmdline: String::new(),
+            palette_query: String::new(),
+            palette_sel: 0,
+            react_sel: 0,
+            pending: Vec::new(),
+            typing: BTreeMap::new(),
+            flash: None,
+            quit: false,
+        };
+        app.sort_tickets();
+        app.msg_sel = app.top_level().len().saturating_sub(1);
+        app
+    }
+
+    // ---- derived views ----------------------------------------------------
+
+    pub fn current_channel(&self) -> Option<&Channel> {
+        self.data.channels.get(self.channel)
+    }
+
+    /// Top-level messages of the open channel, oldest first.
+    pub fn top_level(&self) -> Vec<&Message> {
+        self.current_channel()
+            .and_then(|c| self.data.messages.get(&c.id))
+            .map(|l| l.iter().filter(|m| m.thread_root.is_none()).collect())
+            .unwrap_or_default()
+    }
+
+    /// Thread root followed by its replies.
+    pub fn thread_messages(&self) -> Vec<&Message> {
+        let (Some(root), Some(c)) = (&self.thread, self.current_channel()) else {
+            return vec![];
+        };
+        self.data
+            .messages
+            .get(&c.id)
+            .map(|l| {
+                l.iter()
+                    .filter(|m| &m.id == root || m.thread_root.as_ref() == Some(root))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    pub fn selected_message(&self) -> Option<&Message> {
+        match self.focus {
+            Focus::Thread => self.thread_messages().get(self.thread_sel).copied(),
+            _ => self.top_level().get(self.msg_sel).copied(),
+        }
+    }
+
+    /// Tickets shown in the Desk list: open and snoozed, longest waiting first.
+    pub fn visible_tickets(&self) -> Vec<&Ticket> {
+        self.data
+            .tickets
+            .iter()
+            .filter(|t| t.status != TicketStatus::Closed)
+            .collect()
+    }
+
+    pub fn selected_ticket(&self) -> Option<&Ticket> {
+        self.visible_tickets().get(self.ticket_sel).copied()
+    }
+
+    pub fn user_name<'a>(&'a self, id: &'a str) -> &'a str {
+        self.data
+            .users
+            .get(id)
+            .map(|u| u.name.as_str())
+            .unwrap_or(id)
+    }
+
+    pub fn unread_counts(&self) -> (usize, u32, usize) {
+        (
+            self.data.activity.iter().filter(|a| !a.read).count(),
+            self.data.channels.iter().map(|c| c.unread).sum(),
+            self.data
+                .tickets
+                .iter()
+                .filter(|t| t.unread && t.status != TicketStatus::Closed)
+                .count(),
+        )
+    }
+
+    pub fn typing_in(&self, channel_id: &str) -> Vec<&str> {
+        self.typing
+            .get(channel_id)
+            .map(|v| v.iter().map(|(u, _)| self.user_name(u)).collect())
+            .unwrap_or_default()
+    }
+
+    pub fn which_key(&self) -> Vec<&'static Binding> {
+        if self.pending.is_empty() {
+            return vec![];
+        }
+        match keymap::lookup(&self.pending.join(" ")) {
+            Lookup::Pending(next) => next,
+            _ => vec![],
+        }
+    }
+
+    pub fn palette_items(&self) -> Vec<PaletteItem> {
+        let mut items: Vec<PaletteItem> = Vec::new();
+        for (i, c) in self.data.channels.iter().enumerate() {
+            let (label, hint) = match c.kind {
+                ChannelKind::Channel => (format!("#{}", c.name), "channel"),
+                ChannelKind::Direct => (format!("@{}", c.name), "direct message"),
+            };
+            items.push(PaletteItem {
+                label,
+                hint,
+                action: Action::OpenChannel(i),
+            });
+        }
+        for (i, t) in self.visible_tickets().iter().enumerate() {
+            items.push(PaletteItem {
+                label: format!("{} — {}", t.subject, t.customer),
+                hint: "ticket",
+                action: Action::OpenTicket(i),
+            });
+        }
+        for (label, presence) in [
+            ("online", Presence::Online),
+            ("away", Presence::Away),
+            ("do not disturb", Presence::Dnd),
+        ] {
+            items.push(PaletteItem {
+                label: format!("Set status: {label}"),
+                hint: "action",
+                action: Action::SetPresence(presence),
+            });
+        }
+        let mut seen = Vec::new();
+        for b in keymap::BINDINGS {
+            let useful = !matches!(
+                b.action,
+                Action::Up
+                    | Action::Down
+                    | Action::Palette
+                    | Action::Back
+                    | Action::PageUp
+                    | Action::PageDown
+            );
+            if useful && !seen.contains(&b.help) {
+                seen.push(b.help);
+                items.push(PaletteItem {
+                    label: capitalise(b.help),
+                    hint: b.keys,
+                    action: b.action.clone(),
+                });
+            }
+        }
+        if self.palette_query.is_empty() {
+            return items;
+        }
+        let mut scored: Vec<(i64, PaletteItem)> = items
+            .into_iter()
+            .filter_map(|it| fuzzy_score(&self.palette_query, &it.label).map(|s| (s, it)))
+            .collect();
+        scored.sort_by_key(|(s, _)| -s);
+        scored.into_iter().map(|(_, it)| it).collect()
+    }
+
+    // ---- input ------------------------------------------------------------
+
+    pub fn on_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        match self.mode {
+            Mode::Normal => self.on_normal_key(key),
+            Mode::Insert => self.on_insert_key(key),
+            Mode::Command => self.on_command_key(key),
+            Mode::Palette => self.on_palette_key(key),
+            Mode::React => self.on_react_key(key),
+            Mode::Help => {
+                self.mode = Mode::Normal;
+                vec![]
+            }
+        }
+    }
+
+    fn on_normal_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        let Some(name) = keymap::key_name(&key) else {
+            return vec![];
+        };
+        if name == "esc" && !self.pending.is_empty() {
+            self.pending.clear();
+            return vec![];
+        }
+        self.pending.push(name);
+        match keymap::lookup(&self.pending.join(" ")) {
+            Lookup::Action(a) => {
+                self.pending.clear();
+                self.apply(a)
+            }
+            Lookup::Pending(_) => vec![],
+            Lookup::None => {
+                self.pending.clear();
+                vec![]
+            }
+        }
+    }
+
+    fn on_insert_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => self.mode = Mode::Normal,
+            KeyCode::Enter
+                if key
+                    .modifiers
+                    .intersects(KeyModifiers::ALT | KeyModifiers::SHIFT) =>
+            {
+                self.composer.push('\n')
+            }
+            KeyCode::Enter => return self.send(),
+            KeyCode::Backspace => {
+                self.composer.pop();
+            }
+            KeyCode::Char('w') if ctrl => {
+                let trimmed = self.composer.trim_end().len();
+                let cut = self.composer[..trimmed]
+                    .rfind(char::is_whitespace)
+                    .map(|i| i + 1)
+                    .unwrap_or(0);
+                self.composer.truncate(cut);
+            }
+            KeyCode::Char('u') if ctrl => self.composer.clear(),
+            KeyCode::Char('c') if ctrl => self.mode = Mode::Normal,
+            KeyCode::Char(c) if !ctrl => self.composer.push(c),
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn on_command_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        match key.code {
+            KeyCode::Esc => self.mode = Mode::Normal,
+            KeyCode::Backspace if self.cmdline.is_empty() => self.mode = Mode::Normal,
+            KeyCode::Backspace => {
+                self.cmdline.pop();
+            }
+            KeyCode::Enter => {
+                self.mode = Mode::Normal;
+                let line = std::mem::take(&mut self.cmdline);
+                return self.run_command(line.trim());
+            }
+            KeyCode::Char(c) => self.cmdline.push(c),
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn on_palette_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
+        match key.code {
+            KeyCode::Esc => self.mode = Mode::Normal,
+            KeyCode::Char('k') if ctrl => self.mode = Mode::Normal,
+            KeyCode::Up => self.palette_sel = self.palette_sel.saturating_sub(1),
+            KeyCode::Char('p') if ctrl => self.palette_sel = self.palette_sel.saturating_sub(1),
+            KeyCode::Down | KeyCode::Tab => self.palette_sel += 1,
+            KeyCode::Char('n') if ctrl => self.palette_sel += 1,
+            KeyCode::Backspace => {
+                self.palette_query.pop();
+                self.palette_sel = 0;
+            }
+            KeyCode::Enter => {
+                self.mode = Mode::Normal;
+                let item = self.palette_items().into_iter().nth(self.palette_sel);
+                return item.map(|i| self.apply(i.action)).unwrap_or_default();
+            }
+            KeyCode::Char(c) if !ctrl => {
+                self.palette_query.push(c);
+                self.palette_sel = 0;
+            }
+            _ => {}
+        }
+        let n = self.palette_items().len();
+        self.palette_sel = self.palette_sel.min(n.saturating_sub(1));
+        vec![]
+    }
+
+    fn on_react_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        let pick = match key.code {
+            KeyCode::Esc => {
+                self.mode = Mode::Normal;
+                return vec![];
+            }
+            KeyCode::Char(c @ '1'..='8') => Some(c as usize - '1' as usize),
+            KeyCode::Enter => Some(self.react_sel),
+            KeyCode::Char('h') | KeyCode::Left => {
+                self.react_sel = self.react_sel.saturating_sub(1);
+                None
+            }
+            KeyCode::Char('l') | KeyCode::Right => {
+                self.react_sel = (self.react_sel + 1).min(REACTIONS.len() - 1);
+                None
+            }
+            _ => None,
+        };
+        let Some(i) = pick else { return vec![] };
+        self.mode = Mode::Normal;
+        match self.selected_message() {
+            Some(m) => vec![Command::React {
+                channel_id: m.channel_id.clone(),
+                message_id: m.id.clone(),
+                emoji: REACTIONS[i].into(),
+            }],
+            None => vec![],
+        }
+    }
+
+    fn run_command(&mut self, line: &str) -> Vec<Command> {
+        let mut words = line.split_whitespace();
+        match (words.next(), words.next()) {
+            (Some("q" | "q!" | "quit" | "qa"), _) => self.quit = true,
+            (Some("status"), Some(s)) => {
+                let p = match s {
+                    "online" => Presence::Online,
+                    "away" => Presence::Away,
+                    "dnd" => Presence::Dnd,
+                    _ => return self.say(format!("unknown status `{s}` (online, away, dnd)")),
+                };
+                return self.apply(Action::SetPresence(p));
+            }
+            (Some("help" | "h"), _) => self.mode = Mode::Help,
+            (None, _) => {}
+            (Some(other), _) => return self.say(format!("unknown command `{other}`")),
+        }
+        vec![]
+    }
+
+    fn say(&mut self, text: String) -> Vec<Command> {
+        self.flash = Some((text, Instant::now()));
+        vec![]
+    }
+
+    // ---- actions ----------------------------------------------------------
+
+    pub fn apply(&mut self, action: Action) -> Vec<Command> {
+        match action {
+            Action::Up => self.move_by(-1),
+            Action::Down => self.move_by(1),
+            Action::PageUp => self.move_by(-10),
+            Action::PageDown => self.move_by(10),
+            Action::Top => self.move_by(i64::MIN / 2),
+            Action::Bottom => self.move_by(i64::MAX / 2),
+            Action::FocusLeft => {
+                self.focus = match self.focus {
+                    Focus::Thread => Focus::Messages,
+                    _ => Focus::Sidebar,
+                }
+            }
+            Action::FocusRight => {
+                self.focus = match self.focus {
+                    Focus::Sidebar => Focus::Messages,
+                    _ if self.thread.is_some() => Focus::Thread,
+                    f => f,
+                }
+            }
+            Action::CycleFocus => {
+                self.focus = match (self.focus, self.thread.is_some()) {
+                    (Focus::Sidebar, _) => Focus::Messages,
+                    (Focus::Messages, true) => Focus::Thread,
+                    _ => Focus::Sidebar,
+                }
+            }
+            Action::Open => return self.open(),
+            Action::Back => {
+                if self.focus == Focus::Thread || self.thread.is_some() {
+                    self.thread = None;
+                    self.focus = Focus::Messages;
+                }
+            }
+            Action::Insert if self.tab == Tab::Chat => {
+                if self.focus == Focus::Sidebar {
+                    self.focus = Focus::Messages;
+                }
+                self.mode = Mode::Insert;
+            }
+            Action::Insert => return self.say("switch to Chat (2) to write a message".into()),
+            Action::ReplyInThread => {
+                if self.tab == Tab::Chat
+                    && let Some(m) = self.selected_message()
+                {
+                    let root = m.thread_root.clone().unwrap_or_else(|| m.id.clone());
+                    self.open_thread(root);
+                    self.mode = Mode::Insert;
+                }
+            }
+            Action::CommandLine => {
+                self.cmdline.clear();
+                self.mode = Mode::Command;
+            }
+            Action::Palette => {
+                self.palette_query.clear();
+                self.palette_sel = 0;
+                self.mode = Mode::Palette;
+            }
+            Action::Help => self.mode = Mode::Help,
+            Action::Quit => {
+                if self.thread.is_some() {
+                    self.thread = None;
+                    self.focus = Focus::Messages;
+                } else {
+                    self.quit = true;
+                }
+            }
+            Action::GoTab(t) => return self.go_tab(t),
+            Action::NextTab => {
+                return self.go_tab(match self.tab {
+                    Tab::Activity => Tab::Chat,
+                    Tab::Chat => Tab::Desk,
+                    Tab::Desk => Tab::Activity,
+                });
+            }
+            Action::PrevTab => {
+                return self.go_tab(match self.tab {
+                    Tab::Activity => Tab::Desk,
+                    Tab::Chat => Tab::Activity,
+                    Tab::Desk => Tab::Chat,
+                });
+            }
+            Action::NextUnread | Action::PrevUnread => {
+                let n = self.data.channels.len();
+                let forward = action == Action::NextUnread;
+                let found = (1..n)
+                    .map(|i| {
+                        if forward {
+                            (self.channel + i) % n
+                        } else {
+                            (self.channel + n - i) % n
+                        }
+                    })
+                    .find(|&i| self.data.channels[i].unread > 0);
+                return match found {
+                    Some(i) => self.open_channel(i),
+                    None => self.say("no unread conversations".into()),
+                };
+            }
+            Action::React => {
+                if self.tab == Tab::Chat
+                    && self.focus != Focus::Sidebar
+                    && self.selected_message().is_some()
+                {
+                    self.react_sel = 0;
+                    self.mode = Mode::React;
+                }
+            }
+            Action::TicketClose => return self.ticket_status(TicketStatus::Closed),
+            Action::TicketSnooze => return self.ticket_status(TicketStatus::Snoozed),
+            Action::TicketReopen => return self.ticket_status(TicketStatus::Open),
+            Action::TicketAssignMe => {
+                if self.tab == Tab::Desk
+                    && let Some(t) = self.selected_ticket()
+                {
+                    return vec![Command::AssignTicket {
+                        ticket_id: t.id.clone(),
+                        user_id: self.data.me.clone(),
+                    }];
+                }
+            }
+            Action::SetPresence(p) => return vec![Command::SetPresence(p)],
+            Action::OpenChannel(i) => return self.open_channel(i),
+            Action::OpenTicket(i) => {
+                self.tab = Tab::Desk;
+                self.ticket_sel = i;
+                self.mark_ticket_read();
+            }
+        }
+        vec![]
+    }
+
+    fn go_tab(&mut self, tab: Tab) -> Vec<Command> {
+        self.tab = tab;
+        match tab {
+            Tab::Chat => self.mark_channel_read(),
+            Tab::Desk => {
+                self.mark_ticket_read();
+                vec![]
+            }
+            Tab::Activity => vec![],
+        }
+    }
+
+    fn move_by(&mut self, delta: i64) {
+        let step = |cur: usize, len: usize| -> usize {
+            if len == 0 {
+                return 0;
+            }
+            (cur as i64 + delta).clamp(0, len as i64 - 1) as usize
+        };
+        match self.tab {
+            Tab::Activity => self.activity_sel = step(self.activity_sel, self.data.activity.len()),
+            Tab::Desk => {
+                self.ticket_sel = step(self.ticket_sel, self.visible_tickets().len());
+                self.mark_ticket_read();
+            }
+            Tab::Chat => match self.focus {
+                Focus::Sidebar => {
+                    let i = step(self.channel, self.data.channels.len());
+                    if i != self.channel {
+                        // Opening is local; the read marker is sent on Enter.
+                        self.channel = i;
+                        self.thread = None;
+                        self.follow = true;
+                        self.msg_sel = self.top_level().len().saturating_sub(1);
+                    }
+                }
+                Focus::Messages => {
+                    let len = self.top_level().len();
+                    self.msg_sel = step(self.msg_sel, len);
+                    self.follow = self.msg_sel + 1 >= len;
+                }
+                Focus::Thread => {
+                    self.thread_sel = step(self.thread_sel, self.thread_messages().len())
+                }
+            },
+        }
+    }
+
+    fn open(&mut self) -> Vec<Command> {
+        match self.tab {
+            Tab::Activity => {
+                let Some(a) = self.data.activity.get_mut(self.activity_sel) else {
+                    return vec![];
+                };
+                a.read = true;
+                match a.target.clone() {
+                    Target::Ticket(id) => {
+                        let i = self.visible_tickets().iter().position(|t| t.id == id);
+                        match i {
+                            Some(i) => self.apply(Action::OpenTicket(i)),
+                            None => self.say("that ticket is closed".into()),
+                        }
+                    }
+                    Target::Message {
+                        channel_id,
+                        message_id,
+                    } => self.jump_to_message(&channel_id, &message_id),
+                }
+            }
+            Tab::Chat => match self.focus {
+                Focus::Sidebar => {
+                    self.focus = Focus::Messages;
+                    self.mark_channel_read()
+                }
+                Focus::Messages => {
+                    if let Some(m) = self.selected_message() {
+                        let id = m.id.clone();
+                        self.open_thread(id);
+                    }
+                    vec![]
+                }
+                Focus::Thread => vec![],
+            },
+            Tab::Desk => vec![],
+        }
+    }
+
+    fn open_thread(&mut self, root: Id) {
+        self.thread = Some(root);
+        self.focus = Focus::Thread;
+        self.thread_sel = self.thread_messages().len().saturating_sub(1);
+    }
+
+    fn open_channel(&mut self, i: usize) -> Vec<Command> {
+        if i >= self.data.channels.len() {
+            return vec![];
+        }
+        self.tab = Tab::Chat;
+        self.channel = i;
+        self.thread = None;
+        self.focus = Focus::Messages;
+        self.follow = true;
+        self.msg_sel = self.top_level().len().saturating_sub(1);
+        self.mark_channel_read()
+    }
+
+    fn jump_to_message(&mut self, channel_id: &str, message_id: &str) -> Vec<Command> {
+        let Some(ci) = self.data.channels.iter().position(|c| c.id == channel_id) else {
+            return vec![];
+        };
+        let cmds = self.open_channel(ci);
+        let msg = self
+            .data
+            .messages
+            .get(channel_id)
+            .and_then(|l| l.iter().find(|m| m.id == message_id))
+            .cloned();
+        match msg.and_then(|m| m.thread_root.clone().map(|r| (r, m.id))) {
+            Some((root, reply)) => {
+                if let Some(i) = self.top_level().iter().position(|m| m.id == root) {
+                    self.msg_sel = i;
+                    self.follow = false;
+                }
+                self.open_thread(root);
+                if let Some(i) = self.thread_messages().iter().position(|m| m.id == reply) {
+                    self.thread_sel = i;
+                }
+            }
+            None => {
+                if let Some(i) = self.top_level().iter().position(|m| m.id == message_id) {
+                    self.msg_sel = i;
+                    self.follow = i + 1 >= self.top_level().len();
+                }
+            }
+        }
+        cmds
+    }
+
+    fn mark_channel_read(&mut self) -> Vec<Command> {
+        let Some(c) = self.data.channels.get_mut(self.channel) else {
+            return vec![];
+        };
+        if c.unread == 0 && c.mentions == 0 {
+            return vec![];
+        }
+        c.unread = 0;
+        c.mentions = 0;
+        vec![Command::MarkRead {
+            channel_id: c.id.clone(),
+        }]
+    }
+
+    fn mark_ticket_read(&mut self) {
+        let id = self.selected_ticket().map(|t| t.id.clone());
+        if let Some(t) = id.and_then(|id| self.data.tickets.iter_mut().find(|t| t.id == id)) {
+            t.unread = false;
+        }
+    }
+
+    fn ticket_status(&mut self, status: TicketStatus) -> Vec<Command> {
+        if self.tab != Tab::Desk {
+            return vec![];
+        }
+        match self.selected_ticket() {
+            Some(t) if t.status != status => vec![Command::SetTicketStatus {
+                ticket_id: t.id.clone(),
+                status,
+            }],
+            _ => vec![],
+        }
+    }
+
+    fn send(&mut self) -> Vec<Command> {
+        let text = self.composer.trim().to_owned();
+        let Some(c) = self.current_channel() else {
+            return vec![];
+        };
+        if text.is_empty() {
+            return vec![];
+        }
+        let thread_root = if self.focus == Focus::Thread {
+            self.thread.clone()
+        } else {
+            None
+        };
+        let cmd = Command::Send {
+            channel_id: c.id.clone(),
+            text,
+            thread_root,
+        };
+        self.composer.clear();
+        if self.focus != Focus::Thread {
+            self.follow = true;
+        }
+        vec![cmd]
+    }
+
+    fn sort_tickets(&mut self) {
+        self.data.tickets.sort_by_key(|t| t.waiting_since);
+    }
+
+    // ---- backend events and time -------------------------------------------
+
+    pub fn on_event(&mut self, event: Event) {
+        match event {
+            Event::MessageCreated(m) => self.message_created(m),
+            Event::MessageUpdated(m) => {
+                if let Some(slot) = self
+                    .data
+                    .messages
+                    .get_mut(&m.channel_id)
+                    .and_then(|l| l.iter_mut().find(|x| x.id == m.id))
+                {
+                    *slot = m;
+                }
+            }
+            Event::Typing {
+                channel_id,
+                user_id,
+            } => {
+                let list = self.typing.entry(channel_id).or_default();
+                list.retain(|(u, _)| u != &user_id);
+                list.push((user_id, Instant::now() + TYPING_FOR));
+            }
+            Event::PresenceChanged { user_id, presence } => {
+                if let Some(u) = self.data.users.get_mut(&user_id) {
+                    u.presence = presence;
+                }
+            }
+            Event::TicketUpdated(t) => {
+                let selected = self.selected_ticket().map(|x| x.id.clone());
+                match self.data.tickets.iter_mut().find(|x| x.id == t.id) {
+                    Some(slot) => *slot = t,
+                    None => self.data.tickets.push(t),
+                }
+                self.sort_tickets();
+                if let Some(i) =
+                    selected.and_then(|id| self.visible_tickets().iter().position(|x| x.id == id))
+                {
+                    self.ticket_sel = i;
+                }
+                self.ticket_sel = self
+                    .ticket_sel
+                    .min(self.visible_tickets().len().saturating_sub(1));
+            }
+            Event::ActivityAdded(a) => self.data.activity.insert(0, a),
+        }
+    }
+
+    fn message_created(&mut self, m: Message) {
+        if let Some(list) = self.typing.get_mut(&m.channel_id) {
+            list.retain(|(u, _)| u != &m.author_id);
+        }
+        let mine = m.author_id == self.data.me;
+        let viewing =
+            self.tab == Tab::Chat && self.current_channel().is_some_and(|c| c.id == m.channel_id);
+        if !mine && !viewing {
+            let mentioned = m
+                .text
+                .contains(&format!("@{}", self.user_name(&self.data.me)));
+            if let Some(c) = self.data.channels.iter_mut().find(|c| c.id == m.channel_id) {
+                c.unread += 1;
+                let direct = c.kind == ChannelKind::Direct;
+                if mentioned || direct {
+                    c.mentions += 1;
+                    let kind = if direct {
+                        ActivityKind::Direct
+                    } else {
+                        ActivityKind::Mention
+                    };
+                    let actor = self.user_name(&m.author_id).to_owned();
+                    let target = Target::Message {
+                        channel_id: m.channel_id.clone(),
+                        message_id: m.id.clone(),
+                    };
+                    self.data.activity.insert(
+                        0,
+                        Activity {
+                            kind,
+                            at: m.at,
+                            actor,
+                            summary: m.text.clone(),
+                            target,
+                            read: false,
+                        },
+                    );
+                    self.activity_sel +=
+                        usize::from(self.tab == Tab::Activity && !self.data.activity.is_empty());
+                }
+            }
+        }
+        let top_level = m.thread_root.is_none();
+        self.data
+            .messages
+            .entry(m.channel_id.clone())
+            .or_default()
+            .push(m);
+        if viewing && top_level && self.follow {
+            self.msg_sel = self.top_level().len().saturating_sub(1);
+        }
+        if viewing && !top_level && self.thread.is_some() {
+            self.thread_sel = self.thread_messages().len().saturating_sub(1);
+        }
+    }
+
+    pub fn on_tick(&mut self) {
+        let now = Instant::now();
+        for list in self.typing.values_mut() {
+            list.retain(|(_, until)| *until > now);
+        }
+        if self
+            .flash
+            .as_ref()
+            .is_some_and(|(_, at)| now.duration_since(*at) > FLASH_FOR)
+        {
+            self.flash = None;
+        }
+    }
+}
+
+fn capitalise(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
+}
+
+/// Subsequence match, case-insensitive. Higher is better: consecutive runs
+/// and matches at word starts score more, longer labels score less.
+pub fn fuzzy_score(query: &str, label: &str) -> Option<i64> {
+    // ponytail: hand-rolled subsequence scorer; switch to nucleo-matcher if lists reach thousands of items.
+    let label_lc: Vec<char> = label.to_lowercase().chars().collect();
+    let mut score = 0i64;
+    let mut pos = 0usize;
+    let mut prev: Option<usize> = None;
+    for q in query.to_lowercase().chars().filter(|c| !c.is_whitespace()) {
+        let found = (pos..label_lc.len()).find(|&i| label_lc[i] == q)?;
+        score += 10;
+        if prev.is_some_and(|p| p + 1 == found) {
+            score += 15;
+        }
+        if found == 0 || !label_lc[found - 1].is_alphanumeric() {
+            score += 20;
+        }
+        prev = Some(found);
+        pos = found + 1;
+    }
+    Some(score - label_lc.len() as i64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use outpost_core::demo;
+
+    fn key(c: char) -> KeyEvent {
+        KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE)
+    }
+    fn code(c: KeyCode) -> KeyEvent {
+        KeyEvent::new(c, KeyModifiers::NONE)
+    }
+    fn app() -> App {
+        App::new(demo::snapshot(1_000_000), true)
+    }
+    fn typed(app: &mut App, s: &str) -> Vec<Command> {
+        s.chars().flat_map(|c| app.on_key(key(c))).collect()
+    }
+
+    #[test]
+    fn insert_and_send() {
+        let mut a = app();
+        typed(&mut a, "i");
+        assert_eq!(a.mode, Mode::Insert);
+        typed(&mut a, "hello");
+        let cmds = a.on_key(code(KeyCode::Enter));
+        assert_eq!(
+            cmds,
+            vec![Command::Send {
+                channel_id: "backend".into(),
+                text: "hello".into(),
+                thread_root: None
+            }]
+        );
+        assert!(a.composer.is_empty());
+    }
+
+    #[test]
+    fn thread_reply_targets_root() {
+        let mut a = app();
+        // Select "deploy to prod done" (has replies) and reply in its thread.
+        let i = a.top_level().iter().position(|m| m.id == "b4").unwrap();
+        a.msg_sel = i;
+        typed(&mut a, "r");
+        assert_eq!(a.thread.as_deref(), Some("b4"));
+        typed(&mut a, "ok");
+        let cmds = a.on_key(code(KeyCode::Enter));
+        assert!(matches!(&cmds[0], Command::Send { thread_root: Some(r), .. } if r == "b4"));
+    }
+
+    #[test]
+    fn which_key_prefix_then_action() {
+        let mut a = app();
+        typed(&mut a, "g");
+        assert_eq!(a.which_key().len(), 6);
+        typed(&mut a, "d");
+        assert!(a.pending.is_empty());
+        assert_eq!(a.tab, Tab::Desk);
+    }
+
+    #[test]
+    fn activity_jump_opens_thread_reply() {
+        let mut a = app();
+        typed(&mut a, "1");
+        a.activity_sel = a
+            .data
+            .activity
+            .iter()
+            .position(|x| x.kind == ActivityKind::ThreadReply)
+            .unwrap();
+        a.on_key(code(KeyCode::Enter));
+        assert_eq!(a.tab, Tab::Chat);
+        assert_eq!(a.thread.as_deref(), Some("b4"));
+        assert_eq!(a.selected_message().unwrap().id, "b4r2");
+    }
+
+    #[test]
+    fn palette_fuzzy_opens_channel() {
+        let mut a = app();
+        a.on_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        assert_eq!(a.mode, Mode::Palette);
+        typed(&mut a, "sprt");
+        assert_eq!(a.palette_items()[0].label, "#support-team");
+        let cmds = a.on_key(code(KeyCode::Enter));
+        assert_eq!(a.current_channel().unwrap().id, "support");
+        assert_eq!(
+            cmds,
+            vec![Command::MarkRead {
+                channel_id: "support".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn incoming_mention_elsewhere_counts_and_lands_in_activity() {
+        let mut a = app();
+        let before = a.data.activity.len();
+        let mut m = a.data.messages["general"][0].clone();
+        m.id = "new".into();
+        m.text = "@you lunch?".into();
+        a.on_event(Event::MessageCreated(m));
+        let general = a.data.channels.iter().find(|c| c.id == "general").unwrap();
+        assert_eq!((general.unread, general.mentions), (1, 1));
+        assert_eq!(a.data.activity.len(), before + 1);
+    }
+
+    #[test]
+    fn closing_ticket_keeps_selection_in_range() {
+        let mut a = app();
+        typed(&mut a, "3");
+        typed(&mut a, "G");
+        let last = a.selected_ticket().unwrap().clone();
+        let cmds = typed(&mut a, "c");
+        assert_eq!(
+            cmds,
+            vec![Command::SetTicketStatus {
+                ticket_id: last.id.clone(),
+                status: TicketStatus::Closed
+            }]
+        );
+        let mut closed = last;
+        closed.status = TicketStatus::Closed;
+        a.on_event(Event::TicketUpdated(closed));
+        assert!(a.ticket_sel < a.visible_tickets().len());
+    }
+
+    #[test]
+    fn fuzzy_prefers_word_starts() {
+        assert!(
+            fuzzy_score("gen", "#general").unwrap()
+                > fuzzy_score("gen", "Set status: online").unwrap_or(i64::MIN)
+        );
+        assert_eq!(fuzzy_score("xyz", "#general"), None);
+    }
+}

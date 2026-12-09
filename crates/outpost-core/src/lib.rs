@@ -4,8 +4,10 @@
 pub mod auth;
 pub mod config;
 pub mod creds;
+pub mod demo;
 pub mod error;
 pub mod graphql;
+pub mod model;
 pub mod paths;
 pub mod schema;
 pub mod socket;

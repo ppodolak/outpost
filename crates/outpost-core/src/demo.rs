@@ -1,0 +1,552 @@
+//! Demo backend (ADR-0014): built-in fake workspace, no account, no network.
+//! It speaks the same `Command` / `Event` types as the real backend, so the
+//! UI cannot depend on demo shortcuts.
+
+use std::time::Duration;
+
+use tokio::sync::mpsc;
+
+use crate::model::*;
+
+fn user(id: &str, name: &str, presence: Presence) -> (Id, User) {
+    (
+        id.into(),
+        User {
+            id: id.into(),
+            name: name.into(),
+            presence,
+        },
+    )
+}
+
+fn channel(id: &str, name: &str, kind: ChannelKind, unread: u32, mentions: u32) -> Channel {
+    Channel {
+        id: id.into(),
+        name: name.into(),
+        kind,
+        unread,
+        mentions,
+    }
+}
+
+fn msg(id: &str, channel: &str, author: &str, at: i64, text: &str) -> Message {
+    Message {
+        id: id.into(),
+        channel_id: channel.into(),
+        author_id: author.into(),
+        at,
+        text: text.into(),
+        reactions: vec![],
+        attachments: vec![],
+        reply_count: 0,
+        thread_root: None,
+        edited: false,
+    }
+}
+
+fn reaction(emoji: &str, count: u32, mine: bool) -> Reaction {
+    Reaction {
+        emoji: emoji.into(),
+        count,
+        mine,
+    }
+}
+
+/// The demo workspace as of `now` (Unix seconds).
+pub fn snapshot(now: i64) -> Snapshot {
+    let min = 60;
+    let day = 24 * 3600;
+    let users = [
+        user("me", "you", Presence::Online),
+        user("anna", "anna", Presence::Online),
+        user("piotr", "piotr", Presence::Away),
+        user("kasia", "kasia", Presence::Online),
+        user("tom", "tom", Presence::Offline),
+        user("bot", "deploy-bot", Presence::Online),
+    ]
+    .into_iter()
+    .collect();
+
+    let channels = vec![
+        channel("backend", "backend", ChannelKind::Channel, 3, 1),
+        channel("general", "general", ChannelKind::Channel, 0, 0),
+        channel("support", "support-team", ChannelKind::Channel, 2, 0),
+        channel("releases", "releases", ChannelKind::Channel, 0, 0),
+        channel("dm-anna", "anna", ChannelKind::Direct, 1, 1),
+        channel("dm-piotr", "piotr", ChannelKind::Direct, 0, 0),
+    ];
+
+    let mut backend = vec![
+        msg(
+            "b1",
+            "backend",
+            "piotr",
+            now - day - 50 * min,
+            "Migration for the read-state index is merged.",
+        ),
+        msg(
+            "b2",
+            "backend",
+            "piotr",
+            now - day - 49 * min,
+            "It runs in the background, ~20 min on prod.",
+        ),
+        msg(
+            "b3",
+            "backend",
+            "bot",
+            now - 3 * 3600,
+            "✅ Deploy `backend@2026.12.09-1` finished on staging.",
+        ),
+        msg(
+            "b4",
+            "backend",
+            "anna",
+            now - 42 * min,
+            "deploy to prod done, rollback plan is in the doc",
+        ),
+        msg(
+            "b5",
+            "backend",
+            "anna",
+            now - 41 * min,
+            "@you can you check the socket reconnect numbers?",
+        ),
+        msg(
+            "b6",
+            "backend",
+            "kasia",
+            now - 20 * min,
+            "Grafana: reconnects dropped from 1.2k/h to 90/h 🎉",
+        ),
+        msg(
+            "b7",
+            "backend",
+            "piotr",
+            now - 6 * min,
+            "nice. Attaching the before/after export:",
+        ),
+    ];
+    backend[3].reactions = vec![reaction("👍", 2, true), reaction("🚀", 1, false)];
+    backend[3].reply_count = 2;
+    backend[5].reactions = vec![reaction("🎉", 3, false)];
+    backend[6].attachments = vec![
+        Attachment {
+            id: "a1".into(),
+            name: "reconnects-before-after.png".into(),
+            size: 245_000,
+            mime: "image/png".into(),
+        },
+        Attachment {
+            id: "a2".into(),
+            name: "grafana-export.csv".into(),
+            size: 18_400,
+            mime: "text/csv".into(),
+        },
+    ];
+    let mut r1 = msg("b4r1", "backend", "piotr", now - 40 * min, "which doc?");
+    r1.thread_root = Some("b4".into());
+    let mut r2 = msg(
+        "b4r2",
+        "backend",
+        "anna",
+        now - 39 * min,
+        "Runbooks → Backend → Rollback, pinned in #releases",
+    );
+    r2.thread_root = Some("b4".into());
+    backend.extend([r1, r2]);
+
+    let messages = [
+        ("backend".to_owned(), backend),
+        (
+            "general".to_owned(),
+            vec![
+                msg(
+                    "g1",
+                    "general",
+                    "tom",
+                    now - 2 * day,
+                    "Office closed on Friday, see the calendar.",
+                ),
+                msg(
+                    "g2",
+                    "general",
+                    "kasia",
+                    now - 2 * day + 5 * min,
+                    "🎄 party photos in the shared drive",
+                ),
+            ],
+        ),
+        (
+            "support".to_owned(),
+            vec![
+                msg(
+                    "s1",
+                    "support",
+                    "kasia",
+                    now - 70 * min,
+                    "Queue is growing, two VAT invoice tickets since 9:00.",
+                ),
+                msg(
+                    "s2",
+                    "support",
+                    "kasia",
+                    now - 68 * min,
+                    "Can someone from billing take them?",
+                ),
+            ],
+        ),
+        (
+            "releases".to_owned(),
+            vec![msg(
+                "r1",
+                "releases",
+                "bot",
+                now - 3 * day,
+                "📌 Rollback runbook: Runbooks → Backend → Rollback",
+            )],
+        ),
+        (
+            "dm-anna".to_owned(),
+            vec![
+                msg(
+                    "d1",
+                    "dm-anna",
+                    "me",
+                    now - 3 * 3600,
+                    "thanks for the review!",
+                ),
+                msg(
+                    "d2",
+                    "dm-anna",
+                    "anna",
+                    now - 15 * min,
+                    "got 5 min for a call about the socket numbers?",
+                ),
+            ],
+        ),
+        (
+            "dm-piotr".to_owned(),
+            vec![msg("p1", "dm-piotr", "piotr", now - day, "lunch tomorrow?")],
+        ),
+    ]
+    .into_iter()
+    .collect();
+
+    let ticket = |id: &str,
+                  customer: &str,
+                  subject: &str,
+                  waiting: i64,
+                  assignee: Option<&str>,
+                  tags: &[&str],
+                  unread: bool,
+                  body: &str| Ticket {
+        id: id.into(),
+        inbox: "support@".into(),
+        customer: customer.into(),
+        subject: subject.into(),
+        status: TicketStatus::Open,
+        waiting_since: now - waiting,
+        assignee: assignee.map(Into::into),
+        tags: tags.iter().map(|t| (*t).into()).collect(),
+        unread,
+        messages: vec![TicketMessage {
+            from: customer.into(),
+            at: now - waiting,
+            body: body.into(),
+            note: false,
+        }],
+    };
+    let mut tickets = vec![
+        ticket(
+            "t1",
+            "jan@acme.io",
+            "Invoice shows wrong VAT rate",
+            134 * min,
+            None,
+            &["billing"],
+            true,
+            "Hi,\n\nour December invoice uses 23% VAT but we are registered in Germany.\nCan you reissue it with reverse charge?\n\nJan",
+        ),
+        ticket(
+            "t2",
+            "ola@shop.pl",
+            "Can't log in after password reset",
+            47 * min,
+            Some("me"),
+            &["auth"],
+            true,
+            "The reset link works but then I land on the login page again.\nTried Chrome and Firefox.",
+        ),
+        ticket(
+            "t3",
+            "tom@corp.com",
+            "Refund request for duplicate charge",
+            12 * min,
+            Some("anna"),
+            &["billing"],
+            false,
+            "We were charged twice on Dec 1. Please refund one of the payments.",
+        ),
+        ticket(
+            "t4",
+            "eve@mail.com",
+            "Thanks for the quick fix!",
+            3 * min,
+            None,
+            &[],
+            false,
+            "Just wanted to say the export works now. Thanks!",
+        ),
+    ];
+    tickets[1].messages.push(TicketMessage {
+        from: "you".into(),
+        at: now - 30 * min,
+        body: "Checked the logs: session cookie is rejected, likely clock skew. Asking backend."
+            .into(),
+        note: true,
+    });
+
+    let activity = vec![
+        Activity {
+            kind: ActivityKind::Direct,
+            at: now - 15 * min,
+            actor: "anna".into(),
+            summary: "got 5 min for a call about the socket numbers?".into(),
+            target: Target::Message {
+                channel_id: "dm-anna".into(),
+                message_id: "d2".into(),
+            },
+            read: false,
+        },
+        Activity {
+            kind: ActivityKind::Mention,
+            at: now - 41 * min,
+            actor: "anna".into(),
+            summary: "@you can you check the socket reconnect numbers?".into(),
+            target: Target::Message {
+                channel_id: "backend".into(),
+                message_id: "b5".into(),
+            },
+            read: false,
+        },
+        Activity {
+            kind: ActivityKind::Assigned,
+            at: now - 47 * min,
+            actor: "kasia".into(),
+            summary: "Can't log in after password reset".into(),
+            target: Target::Ticket("t2".into()),
+            read: false,
+        },
+        Activity {
+            kind: ActivityKind::ThreadReply,
+            at: now - 39 * min,
+            actor: "anna".into(),
+            summary: "Runbooks → Backend → Rollback, pinned in #releases".into(),
+            target: Target::Message {
+                channel_id: "backend".into(),
+                message_id: "b4r2".into(),
+            },
+            read: true,
+        },
+    ];
+
+    Snapshot {
+        me: "me".into(),
+        users,
+        channels,
+        messages,
+        tickets,
+        activity,
+    }
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+const SCRIPT: [(&str, &str, &str); 4] = [
+    (
+        "backend",
+        "anna",
+        "staging is green again, merging the reconnect fix",
+    ),
+    ("backend", "kasia", "📈 p95 socket handshake is 180 ms now"),
+    (
+        "support",
+        "kasia",
+        "VAT tickets: billing says reverse charge is fine, reply template in the doc",
+    ),
+    ("dm-anna", "anna", "ping me when you're back 🙂"),
+];
+
+/// Runs the demo backend until the UI drops its command sender.
+pub async fn run(
+    mut state: Snapshot,
+    mut commands: mpsc::Receiver<Command>,
+    events: mpsc::Sender<Event>,
+) {
+    let mut next_id = 0u64;
+    let mut id = move || {
+        next_id += 1;
+        format!("demo-{next_id}")
+    };
+    let mut script = SCRIPT.iter().cycle();
+    let mut tick = tokio::time::interval(Duration::from_secs(25));
+    tick.tick().await;
+    loop {
+        tokio::select! {
+            cmd = commands.recv() => {
+                let Some(cmd) = cmd else { return };
+                for e in apply(&mut state, cmd, &mut id) {
+                    if events.send(e).await.is_err() { return; }
+                }
+            }
+            _ = tick.tick() => {
+                let (channel, author, text) = script.next().expect("cycle");
+                let _ = events.send(Event::Typing { channel_id: (*channel).into(), user_id: (*author).into() }).await;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let m = msg(&id(), channel, author, now(), text);
+                state.messages.entry(m.channel_id.clone()).or_default().push(m.clone());
+                if events.send(Event::MessageCreated(m)).await.is_err() { return; }
+            }
+        }
+    }
+}
+
+/// Applies one command to the demo state and returns the events a server would push.
+pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String) -> Vec<Event> {
+    match cmd {
+        Command::Send {
+            channel_id,
+            text,
+            thread_root,
+        } => {
+            let mut m = msg(&id(), &channel_id, &state.me, now(), &text);
+            m.thread_root = thread_root.clone();
+            let list = state.messages.entry(channel_id).or_default();
+            let mut out = vec![];
+            if let Some(root) = thread_root.and_then(|r| list.iter_mut().find(|x| x.id == r)) {
+                root.reply_count += 1;
+                out.push(Event::MessageUpdated(root.clone()));
+            }
+            list.push(m.clone());
+            out.insert(0, Event::MessageCreated(m));
+            out
+        }
+        Command::React {
+            channel_id,
+            message_id,
+            emoji,
+        } => {
+            let Some(m) = state
+                .messages
+                .get_mut(&channel_id)
+                .and_then(|l| l.iter_mut().find(|m| m.id == message_id))
+            else {
+                return vec![];
+            };
+            match m.reactions.iter_mut().position(|r| r.emoji == emoji) {
+                Some(i) if m.reactions[i].mine => {
+                    m.reactions[i].count -= 1;
+                    m.reactions[i].mine = false;
+                    if m.reactions[i].count == 0 {
+                        m.reactions.remove(i);
+                    }
+                }
+                Some(i) => {
+                    m.reactions[i].count += 1;
+                    m.reactions[i].mine = true;
+                }
+                None => m.reactions.push(reaction(&emoji, 1, true)),
+            }
+            vec![Event::MessageUpdated(m.clone())]
+        }
+        Command::SetTicketStatus { ticket_id, status } => {
+            update_ticket(state, &ticket_id, |t| t.status = status)
+        }
+        Command::AssignTicket { ticket_id, user_id } => {
+            update_ticket(state, &ticket_id, |t| t.assignee = Some(user_id))
+        }
+        Command::SetPresence(presence) => {
+            let me = state.me.clone();
+            vec![Event::PresenceChanged {
+                user_id: me,
+                presence,
+            }]
+        }
+        Command::MarkRead { .. } => vec![],
+    }
+}
+
+fn update_ticket(state: &mut Snapshot, id: &str, f: impl FnOnce(&mut Ticket)) -> Vec<Event> {
+    state
+        .tickets
+        .iter_mut()
+        .find(|t| t.id == id)
+        .map(|t| {
+            f(t);
+            vec![Event::TicketUpdated(t.clone())]
+        })
+        .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids() -> impl FnMut() -> String {
+        let mut n = 0;
+        move || {
+            n += 1;
+            format!("x{n}")
+        }
+    }
+
+    #[test]
+    fn reaction_toggles_mine() {
+        let mut s = snapshot(1_000_000);
+        let react = |emoji: &str| Command::React {
+            channel_id: "backend".into(),
+            message_id: "b4".into(),
+            emoji: emoji.into(),
+        };
+        let count = |s: &Snapshot, e: &str| {
+            s.messages["backend"]
+                .iter()
+                .find(|m| m.id == "b4")
+                .unwrap()
+                .reactions
+                .iter()
+                .find(|r| r.emoji == e)
+                .map(|r| r.count)
+        };
+        apply(&mut s, react("👍"), &mut ids());
+        assert_eq!(count(&s, "👍"), Some(1));
+        apply(&mut s, react("👀"), &mut ids());
+        assert_eq!(count(&s, "👀"), Some(1));
+        apply(&mut s, react("👀"), &mut ids());
+        assert_eq!(count(&s, "👀"), None);
+    }
+
+    #[test]
+    fn thread_reply_bumps_root() {
+        let mut s = snapshot(1_000_000);
+        let ev = apply(
+            &mut s,
+            Command::Send {
+                channel_id: "backend".into(),
+                text: "ok".into(),
+                thread_root: Some("b4".into()),
+            },
+            &mut ids(),
+        );
+        assert!(
+            matches!(&ev[0], Event::MessageCreated(m) if m.thread_root.as_deref() == Some("b4"))
+        );
+        assert!(matches!(&ev[1], Event::MessageUpdated(m) if m.reply_count == 3));
+    }
+}

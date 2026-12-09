@@ -48,14 +48,20 @@ never signs out; wrong secret gives a clear `invalid_client` message; keyring ab
 
 ## M2 — Team Chat read path, TUI shell (≈2 weeks)
 
-- Core: channels/DMs, users, messages paging, read state, counters into cache.
-- Realtime: socket task, typed events, upsert, resync after reconnect.
-- TUI: loop, `App`/`Action`/`Effect`, layout, sidebar with unread, message
-  list with scroll, Normal mode keys, `?` help, terminal hygiene (panic hook,
-  signals, suspend) (ADR-0008).
-- Renderer v1: markdown, mentions, emoji, links, control-sequence stripping
-  (ADR-0009).
-- Commands: `chat channels`, `chat read`, `unread`.
+Started early on demo data (ADR-0014), so the UI can be built and tested before the API is available.
+
+| Task | State |
+|---|---|
+| Demo backend (`outpost --demo`): fake workspace, a teammate who types and posts, same `Command` / `Event` types as the real backend | done |
+| TUI loop, `App` / `Action` / `Command`, terminal restore on panic, SIGTERM and SIGHUP | done; suspend (`ctrl-z`) not yet |
+| Tabs Activity / Chat / Desk with unread counts; grouped messages, day separators, reactions, reply counts, attachment chips, typing line | done |
+| Thread pane, reply in thread, reaction picker, Desk triage table + detail, ticket close/snooze/reopen/assign | done on demo data |
+| Command palette (fuzzy), which-key hints, help overlay, `:q`, `:status` | done |
+| Keymap remapping from config | todo |
+| Markdown renderer (ADR-0009): only `inline code` and mentions so far | todo |
+| Live backend: GraphQL queries + socket events mapped onto `Event` | blocked on P1, P2, P4 |
+| SQLite cache (ADR-0006) | todo |
+| Commands: `chat channels`, `chat read`, `unread` | todo |
 
 Accept: start shows cached data in < 200 ms then syncs; a message sent from
 the web app appears live; kill network → status shows offline/stale → restore
@@ -69,6 +75,9 @@ the web app appears live; kill network → status shows offline/stale → restor
 - Reactions: picker, add/remove, live updates.
 - Typing (send throttled, show with expiry), presence display, `:status`.
 - Attachments: upload (`:attach`), download, open with OS opener.
+- Images (ADR-0015): protocol detection (kitty, iTerm2, sixel, half-blocks,
+  tmux passthrough), inline thumbnails, full-screen viewer, GIF playback in
+  the viewer, disk cache with size cap.
 - Commands: `chat send|react|edit|delete|pin`, `status`, `download`.
 
 Accept: every Team Chat MVP feature in ADR-0001 works from TUI and command;
@@ -124,7 +133,7 @@ Prod settings (P3), CHANGELOG, tag `v1.0.0`.
 | P2 | Desktop notifications + DND/quiet hours | Makes outpost viable as the only chat client |
 | P3 | `outpost watch` NDJSON + scripting hooks | Reuses the core bus; unlocks automation |
 | P4 | Themes | Small, cosmetic |
-| P5 | Inline images | Terminal-protocol work; valuable but niche |
+| P5 | Custom emoji images, clipboard image paste | Inline images moved into M3 (ADR-0015) |
 | P6 | Multi-workspace | Storage keys ready since MVP; UI switching + N sockets |
 | P7 | AI teammate (`:ai`, Desk reply suggestions) | Depends on agent APIs that change fastest in Inbox |
 
@@ -153,5 +162,5 @@ Additional suggestions not yet decided (candidates for later ADRs):
 
 ## Rough total
 
-MVP (M0–M7): ≈10–13 weeks for one developer. Post-MVP: ≈1 week per item,
+MVP (M0–M7): ≈11–15 weeks for one developer (inline images moved into M3). Post-MVP: ≈1 week per item,
 inline images and multi-workspace ≈2 each.

@@ -1,3 +1,5 @@
+mod tui;
+
 use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
@@ -13,6 +15,9 @@ struct Cli {
     /// Profile from config.toml (overrides OUTPOST_PROFILE and default_profile).
     #[arg(long, global = true)]
     profile: Option<String>,
+    /// Run the full-screen client on built-in demo data (no account needed).
+    #[arg(long)]
+    demo: bool,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -93,8 +98,13 @@ fn resolve(profile: Option<&str>) -> Result<Resolved> {
 async fn run(cli: Cli) -> Result<()> {
     let profile = cli.profile.as_deref();
     let Some(cmd) = cli.cmd else {
-        eprintln!("The full-screen client is not built yet. See `outpost --help`.");
-        return Err(Error::Config("no command given".into()));
+        if cli.demo {
+            return tui::run_demo().await;
+        }
+        // ponytail: the live client needs the API mapping (M2); until then only the demo runs.
+        return Err(Error::Config(
+            "the live full-screen client is not ready yet; try `outpost --demo`".into(),
+        ));
     };
     match cmd {
         Cmd::Login {

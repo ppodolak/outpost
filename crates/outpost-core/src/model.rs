@@ -1,0 +1,170 @@
+//! Domain types shared by the UI, the demo backend and (later) the API
+//! mappers. Timestamps are Unix seconds.
+
+use std::collections::BTreeMap;
+
+pub type Id = String;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Presence {
+    Online,
+    Away,
+    Dnd,
+    Offline,
+}
+
+#[derive(Debug, Clone)]
+pub struct User {
+    pub id: Id,
+    pub name: String,
+    pub presence: Presence,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChannelKind {
+    Channel,
+    Direct,
+}
+
+#[derive(Debug, Clone)]
+pub struct Channel {
+    pub id: Id,
+    pub name: String,
+    pub kind: ChannelKind,
+    pub unread: u32,
+    pub mentions: u32,
+}
+
+#[derive(Debug, Clone)]
+pub struct Attachment {
+    pub id: Id,
+    pub name: String,
+    pub size: u64,
+    pub mime: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct Reaction {
+    pub emoji: String,
+    pub count: u32,
+    pub mine: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Message {
+    pub id: Id,
+    pub channel_id: Id,
+    pub author_id: Id,
+    pub at: i64,
+    pub text: String,
+    pub reactions: Vec<Reaction>,
+    pub attachments: Vec<Attachment>,
+    pub reply_count: u32,
+    /// Set on replies; the root message id.
+    pub thread_root: Option<Id>,
+    pub edited: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TicketStatus {
+    Open,
+    Snoozed,
+    Closed,
+}
+
+#[derive(Debug, Clone)]
+pub struct TicketMessage {
+    pub from: String,
+    pub at: i64,
+    pub body: String,
+    /// Internal note, never sent to the customer.
+    pub note: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Ticket {
+    pub id: Id,
+    pub inbox: String,
+    pub customer: String,
+    pub subject: String,
+    pub status: TicketStatus,
+    pub waiting_since: i64,
+    pub assignee: Option<Id>,
+    pub tags: Vec<String>,
+    pub unread: bool,
+    pub messages: Vec<TicketMessage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivityKind {
+    Mention,
+    Direct,
+    ThreadReply,
+    Assigned,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    Message { channel_id: Id, message_id: Id },
+    Ticket(Id),
+}
+
+#[derive(Debug, Clone)]
+pub struct Activity {
+    pub kind: ActivityKind,
+    pub at: i64,
+    pub actor: String,
+    pub summary: String,
+    pub target: Target,
+    pub read: bool,
+}
+
+/// Everything the UI shows, as loaded at start.
+#[derive(Debug, Clone, Default)]
+pub struct Snapshot {
+    pub me: Id,
+    pub users: BTreeMap<Id, User>,
+    pub channels: Vec<Channel>,
+    /// Top-level messages and replies per channel, oldest first.
+    pub messages: BTreeMap<Id, Vec<Message>>,
+    pub tickets: Vec<Ticket>,
+    pub activity: Vec<Activity>,
+}
+
+/// Changes pushed by a backend (socket events in production).
+#[derive(Debug, Clone)]
+pub enum Event {
+    MessageCreated(Message),
+    MessageUpdated(Message),
+    Typing { channel_id: Id, user_id: Id },
+    PresenceChanged { user_id: Id, presence: Presence },
+    TicketUpdated(Ticket),
+    ActivityAdded(Activity),
+}
+
+/// Requests from the UI to a backend.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Command {
+    Send {
+        channel_id: Id,
+        text: String,
+        thread_root: Option<Id>,
+    },
+    React {
+        channel_id: Id,
+        message_id: Id,
+        emoji: String,
+    },
+    MarkRead {
+        channel_id: Id,
+    },
+    SetTicketStatus {
+        ticket_id: Id,
+        status: TicketStatus,
+    },
+    AssignTicket {
+        ticket_id: Id,
+        user_id: Id,
+    },
+    SetPresence(Presence),
+}

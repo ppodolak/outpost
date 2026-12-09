@@ -1,0 +1,1205 @@
+//! Rendering (ADR-0014): reads `App`, draws a frame, changes nothing.
+//! Colours are the terminal's 16 ANSI colours; `NO_COLOR` turns them off.
+
+use std::sync::OnceLock;
+
+use chrono::{DateTime, Local, TimeZone};
+use outpost_core::model::*;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Borders, Clear, Paragraph};
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
+
+use super::app::{App, Focus, Mode, REACTIONS};
+use super::keymap::{BINDINGS, Tab};
+
+const GROUP_GAP_SECS: i64 = 5 * 60;
+const AUTHOR_COLORS: [Color; 6] = [
+    Color::Cyan,
+    Color::Green,
+    Color::Yellow,
+    Color::Blue,
+    Color::Magenta,
+    Color::Red,
+];
+const ACCENT: Color = Color::Cyan;
+
+fn no_color() -> bool {
+    static NO: OnceLock<bool> = OnceLock::new();
+    *NO.get_or_init(|| std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()))
+}
+
+fn fg(c: Color) -> Style {
+    if no_color() {
+        Style::new()
+    } else {
+        Style::new().fg(c)
+    }
+}
+
+fn dim() -> Style {
+    Style::new().add_modifier(Modifier::DIM)
+}
+
+fn bold() -> Style {
+    Style::new().add_modifier(Modifier::BOLD)
+}
+
+fn author_style(id: &str) -> Style {
+    let h = id
+        .bytes()
+        .fold(0u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
+    fg(AUTHOR_COLORS[h as usize % AUTHOR_COLORS.len()]).add_modifier(Modifier::BOLD)
+}
+
+fn panel(title: Line<'static>, focused: bool) -> Block<'static> {
+    let border = if focused { fg(ACCENT) } else { dim() };
+    Block::new()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(border)
+        .title(title)
+}
+
+fn now() -> i64 {
+    Local::now().timestamp()
+}
+
+fn local(ts: i64) -> DateTime<Local> {
+    Local
+        .timestamp_opt(ts, 0)
+        .single()
+        .unwrap_or_else(Local::now)
+}
+
+fn clock(ts: i64) -> String {
+    local(ts).format("%H:%M").to_string()
+}
+
+fn day_label(ts: i64) -> String {
+    let d = local(ts).date_naive();
+    let today = Local::now().date_naive();
+    match (today - d).num_days() {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        _ => local(ts).format("%a %-d %b").to_string(),
+    }
+}
+
+pub fn ago(ts: i64) -> String {
+    let s = (now() - ts).max(0);
+    match s {
+        0..60 => "now".into(),
+        60..3600 => format!("{}m", s / 60),
+        3600..86_400 => format!("{}h {}m", s / 3600, s % 3600 / 60),
+        _ => format!("{}d", s / 86_400),
+    }
+}
+
+fn human_size(bytes: u64) -> String {
+    match bytes {
+        0..1024 => format!("{bytes} B"),
+        1024..1_048_576 => format!("{:.0} KB", bytes as f64 / 1024.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
+/// Removes control characters so message text cannot drive the terminal (ADR-0009).
+fn clean(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .collect()
+}
+
+/// Word wrap by display width; long words are split.
+pub fn wrap(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut out = Vec::new();
+    for para in text.split('\n') {
+        let mut line = String::new();
+        let mut w = 0;
+        for word in para.split(' ') {
+            let ww = word.width();
+            if w > 0 && w + 1 + ww > width {
+                out.push(std::mem::take(&mut line));
+                w = 0;
+            }
+            if ww > width {
+                for ch in word.chars() {
+                    let cw = ch.width().unwrap_or(0);
+                    if w + cw > width {
+                        out.push(std::mem::take(&mut line));
+                        w = 0;
+                    }
+                    line.push(ch);
+                    w += cw;
+                }
+                continue;
+            }
+            if w > 0 {
+                line.push(' ');
+                w += 1;
+            }
+            line.push_str(word);
+            w += ww;
+        }
+        out.push(line);
+    }
+    out
+}
+
+fn truncate(s: &str, width: usize) -> String {
+    if s.width() <= width {
+        return s.to_owned();
+    }
+    let mut out = String::new();
+    let mut w = 0;
+    for ch in s.chars() {
+        let cw = ch.width().unwrap_or(0);
+        if w + cw + 1 > width {
+            break;
+        }
+        out.push(ch);
+        w += cw;
+    }
+    out + "…"
+}
+
+fn pad(s: &str, width: usize) -> String {
+    let t = truncate(s, width);
+    let fill = width.saturating_sub(t.width());
+    t + &" ".repeat(fill)
+}
+
+pub fn draw(f: &mut Frame, app: &App) {
+    let [top, body, status] = Layout::vertical([
+        Constraint::Length(1),
+        Constraint::Min(3),
+        Constraint::Length(1),
+    ])
+    .areas(f.area());
+    draw_tabs(f, app, top);
+    match app.tab {
+        Tab::Activity => draw_activity(f, app, body),
+        Tab::Chat => draw_chat(f, app, body),
+        Tab::Desk => draw_desk(f, app, body),
+    }
+    draw_status(f, app, status);
+    match app.mode {
+        Mode::Palette => draw_palette(f, app),
+        Mode::Help => draw_help(f, app),
+        Mode::React => draw_react(f, app, body),
+        _ => {}
+    }
+    draw_which_key(f, app, body);
+}
+
+fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
+    let (activity, chat, desk) = app.unread_counts();
+    let mut spans = vec![Span::raw(" ")];
+    for (n, tab, label, count) in [
+        (1, Tab::Activity, "Activity", activity as u32),
+        (2, Tab::Chat, "Chat", chat),
+        (3, Tab::Desk, "Desk", desk as u32),
+    ] {
+        let style = if app.tab == tab {
+            fg(ACCENT).add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else {
+            Style::new()
+        };
+        spans.push(Span::styled(format!(" {n} {label} "), style));
+        if count > 0 {
+            spans.push(Span::styled(
+                format!("{count} "),
+                fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            ));
+        }
+        spans.push(Span::styled("│", dim()));
+    }
+    f.render_widget(Line::from(spans), area);
+
+    let me = app.data.users.get(&app.data.me);
+    let (dot, dot_style) = presence_dot(me.map(|u| u.presence).unwrap_or(Presence::Offline));
+    let mut right = vec![
+        Span::styled(dot, dot_style),
+        Span::raw(format!(" {} ", me.map(|u| u.name.as_str()).unwrap_or("?"))),
+    ];
+    if app.demo {
+        right.push(Span::styled(
+            " DEMO ",
+            fg(Color::Magenta).add_modifier(Modifier::REVERSED),
+        ));
+    }
+    let line = Line::from(right).right_aligned();
+    f.render_widget(line, area);
+}
+
+fn presence_dot(p: Presence) -> (&'static str, Style) {
+    match p {
+        Presence::Online => ("●", fg(Color::Green)),
+        Presence::Away => ("◐", fg(Color::Yellow)),
+        Presence::Dnd => ("⊘", fg(Color::Red)),
+        Presence::Offline => ("○", dim()),
+    }
+}
+
+fn draw_status(f: &mut Frame, app: &App, area: Rect) {
+    let (mode, color) = match app.mode {
+        Mode::Normal | Mode::Help | Mode::Palette | Mode::React => ("NORMAL", ACCENT),
+        Mode::Insert => ("INSERT", Color::Green),
+        Mode::Command => ("COMMAND", Color::Yellow),
+    };
+    let mut spans = vec![
+        Span::styled(
+            format!(" {mode} "),
+            fg(color).add_modifier(Modifier::REVERSED | Modifier::BOLD),
+        ),
+        Span::raw(" "),
+    ];
+    if app.mode == Mode::Command {
+        spans.push(Span::raw(format!(":{}", app.cmdline)));
+        spans.push(Span::styled("▏", fg(ACCENT)));
+    } else if let Some((msg, _)) = &app.flash {
+        spans.push(Span::styled(msg.clone(), fg(Color::Yellow)));
+    } else if !app.pending.is_empty() {
+        spans.push(Span::styled(app.pending.join(" "), bold()));
+        spans.push(Span::styled(" …", dim()));
+    } else {
+        let hint = match app.tab {
+            Tab::Activity => "enter jump · j/k move",
+            Tab::Chat => match app.focus {
+                Focus::Sidebar => "enter open · l messages · ]u next unread",
+                _ => "i write · r thread · + react · enter thread",
+            },
+            Tab::Desk => "c close · s snooze · A assign me · O reopen",
+        };
+        spans.push(Span::styled(hint, dim()));
+    }
+    f.render_widget(Line::from(spans), area);
+    f.render_widget(
+        Line::from(Span::styled("ctrl-k palette · ? help ", dim())).right_aligned(),
+        area,
+    );
+}
+
+// ---- Activity -------------------------------------------------------------
+
+fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
+    let block = panel(
+        Line::from(" Activity — mentions, DMs, thread replies, tickets assigned to you "),
+        true,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    if app.data.activity.is_empty() {
+        f.render_widget(
+            Paragraph::new(Span::styled(
+                "Nothing new. Mentions, DMs and assignments show up here.",
+                dim(),
+            )),
+            inner,
+        );
+        return;
+    }
+    let width = inner.width as usize;
+    let lines: Vec<Line> = app
+        .data
+        .activity
+        .iter()
+        .enumerate()
+        .map(|(i, a)| {
+            let (icon, label) = match a.kind {
+                ActivityKind::Mention => ("@", "mention"),
+                ActivityKind::Direct => ("✉", "message"),
+                ActivityKind::ThreadReply => ("↳", "thread"),
+                ActivityKind::Assigned => ("▣", "assigned"),
+            };
+            let place = match &a.target {
+                Target::Message { channel_id, .. } => app
+                    .data
+                    .channels
+                    .iter()
+                    .find(|c| &c.id == channel_id)
+                    .map(|c| {
+                        if c.kind == ChannelKind::Direct {
+                            format!("@{}", c.name)
+                        } else {
+                            format!("#{}", c.name)
+                        }
+                    })
+                    .unwrap_or_default(),
+                Target::Ticket(_) => "desk".into(),
+            };
+            let unread = if a.read { Style::new() } else { bold() };
+            let head = format!(
+                " {} {icon} {:<8} {:>6}  {:<14} {:<10} ",
+                if a.read { " " } else { "●" },
+                label,
+                ago(a.at),
+                truncate(&place, 14),
+                truncate(&a.actor, 10)
+            );
+            let rest = width.saturating_sub(head.width());
+            let mut line = Line::from(vec![
+                Span::styled(
+                    head,
+                    unread.patch(fg(if a.read { Color::Reset } else { Color::Yellow })),
+                ),
+                Span::styled(
+                    truncate(&clean(&a.summary).replace('\n', " "), rest),
+                    unread,
+                ),
+            ]);
+            if i == app.activity_sel {
+                line = line.style(Style::new().add_modifier(Modifier::REVERSED));
+            }
+            line
+        })
+        .collect();
+    let offset = scroll_for(app.activity_sel, lines.len(), inner.height as usize);
+    f.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), inner);
+}
+
+fn scroll_for(selected: usize, total: usize, height: usize) -> usize {
+    if total <= height {
+        0
+    } else {
+        selected.saturating_sub(height / 2).min(total - height)
+    }
+}
+
+// ---- Chat -----------------------------------------------------------------
+
+fn draw_chat(f: &mut Frame, app: &App, area: Rect) {
+    let sidebar_w = if area.width < 70 { 0 } else { 24 };
+    let [side, rest] =
+        Layout::horizontal([Constraint::Length(sidebar_w), Constraint::Min(20)]).areas(area);
+    if sidebar_w > 0 {
+        draw_sidebar(f, app, side);
+    }
+    let (main, thread) = if app.thread.is_some() && rest.width >= 90 {
+        let [m, t] = Layout::horizontal([Constraint::Percentage(58), Constraint::Percentage(42)])
+            .areas(rest);
+        (m, Some(t))
+    } else if app.thread.is_some() {
+        (Rect::default(), Some(rest))
+    } else {
+        (rest, None)
+    };
+    if main.width > 0 {
+        draw_channel(f, app, main);
+    }
+    if let Some(t) = thread {
+        draw_thread(f, app, t);
+    }
+}
+
+fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
+    let block = panel(Line::from(" Conversations "), app.focus == Focus::Sidebar);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let w = inner.width as usize;
+    let mut lines = Vec::new();
+    let mut selected_line = 0;
+    for (kind, title) in [
+        (ChannelKind::Channel, "Channels"),
+        (ChannelKind::Direct, "Direct messages"),
+    ] {
+        if !lines.is_empty() {
+            lines.push(Line::raw(""));
+        }
+        lines.push(Line::styled(title, dim()));
+        for (i, c) in app
+            .data
+            .channels
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.kind == kind)
+        {
+            let (prefix, prefix_style) = match kind {
+                ChannelKind::Channel => ("#".to_owned(), dim()),
+                ChannelKind::Direct => {
+                    let p = app
+                        .data
+                        .users
+                        .get(&c.name)
+                        .map(|u| u.presence)
+                        .unwrap_or(Presence::Offline);
+                    let (d, s) = presence_dot(p);
+                    (d.to_owned(), s)
+                }
+            };
+            let count = if c.mentions > 0 {
+                Span::styled(
+                    format!(" {} ", c.mentions),
+                    fg(Color::Yellow).add_modifier(Modifier::BOLD | Modifier::REVERSED),
+                )
+            } else if c.unread > 0 {
+                Span::styled(format!(" {}", c.unread), bold())
+            } else {
+                Span::raw("")
+            };
+            let name_w = w.saturating_sub(3 + count.width());
+            let name_style = if c.unread > 0 { bold() } else { Style::new() };
+            let mut line = Line::from(vec![
+                Span::raw(" "),
+                Span::styled(prefix, prefix_style),
+                Span::raw(" "),
+                Span::styled(pad(&c.name, name_w), name_style),
+                count,
+            ]);
+            if i == app.channel {
+                selected_line = lines.len();
+                let style = if app.focus == Focus::Sidebar {
+                    Style::new().add_modifier(Modifier::REVERSED)
+                } else {
+                    fg(ACCENT)
+                };
+                line = line.style(style);
+            }
+            lines.push(line);
+        }
+    }
+    let offset = scroll_for(selected_line, lines.len(), inner.height as usize);
+    f.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), inner);
+}
+
+/// Grouped message lines; returns lines and, per message, its line range.
+fn message_lines(
+    app: &App,
+    msgs: &[&Message],
+    width: usize,
+    selected: Option<usize>,
+    in_thread: bool,
+) -> (Vec<Line<'static>>, Vec<(usize, usize)>) {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut ranges = Vec::new();
+    let me_tag = format!("@{}", app.user_name(&app.data.me));
+    let body_w = width.saturating_sub(2);
+    let mut prev: Option<&Message> = None;
+    for (i, m) in msgs.iter().enumerate() {
+        let new_day = prev.is_none_or(|p| local(p.at).date_naive() != local(m.at).date_naive());
+        if new_day {
+            let label = format!(" {} ", day_label(m.at));
+            let side = width.saturating_sub(label.width()) / 2;
+            lines.push(Line::styled(
+                format!(
+                    "{}{label}{}",
+                    "─".repeat(side),
+                    "─".repeat(width.saturating_sub(side + label.width()))
+                ),
+                dim(),
+            ));
+        }
+        let grouped = !new_day
+            && prev.is_some_and(|p| p.author_id == m.author_id && m.at - p.at < GROUP_GAP_SECS)
+            && !(in_thread && i == 1);
+        if !grouped && prev.is_some() && !new_day {
+            lines.push(Line::raw(""));
+        }
+        // Selection marker and scroll range start here, after separators.
+        let first = lines.len();
+        if !grouped {
+            lines.push(Line::from(vec![
+                Span::styled(
+                    app.user_name(&m.author_id).to_owned(),
+                    author_style(&m.author_id),
+                ),
+                Span::styled(format!(" · {}", clock(m.at)), dim()),
+                Span::styled(if m.edited { " (edited)" } else { "" }, dim()),
+            ]));
+        }
+        let mentions_me = m.text.contains(&me_tag);
+        for row in wrap(&clean(&m.text), body_w) {
+            let mut spans = vec![Span::raw("  ")];
+            spans.extend(highlight_inline(&row, &me_tag));
+            let mut line = Line::from(spans);
+            if mentions_me {
+                line = line.style(fg(Color::Yellow));
+            }
+            lines.push(line);
+        }
+        for a in &m.attachments {
+            // Only emoji with default emoji presentation: terminals agree they are 2 wide (ADR-0015).
+            let icon = if a.mime.starts_with("image/") {
+                "📷"
+            } else {
+                "📄"
+            };
+            lines.push(Line::from(vec![
+                Span::raw("  "),
+                Span::styled(
+                    format!(
+                        "{icon} {}",
+                        truncate(&clean(&a.name), body_w.saturating_sub(16))
+                    ),
+                    fg(ACCENT),
+                ),
+                Span::styled(format!(" · {}", human_size(a.size)), dim()),
+            ]));
+        }
+        let mut meta = vec![Span::raw("  ")];
+        for r in &m.reactions {
+            let style = if r.mine {
+                fg(ACCENT).add_modifier(Modifier::BOLD)
+            } else {
+                Style::new()
+            };
+            meta.push(Span::styled(format!("{} {}", r.emoji, r.count), style));
+            meta.push(Span::raw("  "));
+        }
+        if m.reply_count > 0 && !in_thread {
+            meta.push(Span::styled(
+                format!(
+                    "↳ {} {}",
+                    m.reply_count,
+                    if m.reply_count == 1 {
+                        "reply"
+                    } else {
+                        "replies"
+                    }
+                ),
+                fg(ACCENT),
+            ));
+        }
+        if meta.len() > 1 {
+            lines.push(Line::from(meta));
+        }
+        let marker = if selected == Some(i) {
+            Span::styled("▌", fg(ACCENT))
+        } else {
+            Span::raw(" ")
+        };
+        for l in &mut lines[first..] {
+            l.spans.insert(0, marker.clone());
+        }
+        ranges.push((first, lines.len()));
+        prev = Some(m);
+    }
+    (lines, ranges)
+}
+
+/// `inline code` and mentions of me.
+fn highlight_inline(row: &str, me_tag: &str) -> Vec<Span<'static>> {
+    let mut spans = Vec::new();
+    for (i, part) in row.split('`').enumerate() {
+        if i % 2 == 1 {
+            spans.push(Span::styled(part.to_owned(), fg(Color::Magenta)));
+            continue;
+        }
+        let mut rest = part;
+        while let Some(at) = rest.find(me_tag) {
+            spans.push(Span::raw(rest[..at].to_owned()));
+            spans.push(Span::styled(
+                me_tag.to_owned(),
+                fg(Color::Yellow).add_modifier(Modifier::BOLD | Modifier::REVERSED),
+            ));
+            rest = &rest[at + me_tag.len()..];
+        }
+        spans.push(Span::raw(rest.to_owned()));
+    }
+    spans
+}
+
+/// Bottom-anchored scroll that keeps the selected message visible.
+fn message_scroll(total: usize, height: usize, selected: Option<(usize, usize)>) -> usize {
+    let bottom = total.saturating_sub(height);
+    // Prefer the bottom; scroll up only as far as needed to show the selected message's first line.
+    selected.map_or(bottom, |(start, _)| bottom.min(start))
+}
+
+/// Chat convention: a short history sits on the composer, not under the title.
+fn render_bottom_anchored(
+    f: &mut Frame,
+    mut lines: Vec<Line<'static>>,
+    area: Rect,
+    selected: Option<(usize, usize)>,
+) {
+    let height = area.height as usize;
+    let pad = height.saturating_sub(lines.len());
+    lines.splice(0..0, std::iter::repeat_n(Line::raw(""), pad));
+    let selected = selected.map(|(s, e)| (s + pad, e + pad));
+    let offset = message_scroll(lines.len(), height, selected);
+    f.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), area);
+}
+
+fn composer_height(app: &App, width: usize) -> u16 {
+    let rows = if app.composer.is_empty() {
+        1
+    } else {
+        wrap(&app.composer, width.saturating_sub(4)).len()
+    };
+    rows.clamp(1, 6) as u16 + 2
+}
+
+fn draw_composer(f: &mut Frame, app: &App, area: Rect, placeholder: String, active: bool) {
+    let typing = active && app.mode == Mode::Insert;
+    let block = Block::new()
+        .borders(Borders::ALL)
+        .border_type(BorderType::Rounded)
+        .border_style(if typing { fg(Color::Green) } else { dim() });
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let text = if active { app.composer.as_str() } else { "" };
+    let lines: Vec<Line> = if text.is_empty() {
+        vec![Line::from(vec![
+            Span::styled("› ", fg(ACCENT)),
+            Span::styled(placeholder, dim()),
+            Span::styled(if typing { "▏" } else { "" }, fg(Color::Green)),
+        ])]
+    } else {
+        let rows = wrap(text, inner.width.saturating_sub(2) as usize);
+        let n = rows.len();
+        rows.into_iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let mut spans = vec![
+                    Span::styled(if i == 0 { "› " } else { "  " }, fg(ACCENT)),
+                    Span::raw(r),
+                ];
+                if typing && i + 1 == n {
+                    spans.push(Span::styled("▏", fg(Color::Green)));
+                }
+                Line::from(spans)
+            })
+            .collect()
+    };
+    let skip = lines.len().saturating_sub(inner.height as usize);
+    f.render_widget(Paragraph::new(lines).scroll((skip as u16, 0)), inner);
+}
+
+fn draw_channel(f: &mut Frame, app: &App, area: Rect) {
+    let Some(c) = app.current_channel() else {
+        return;
+    };
+    let title = match c.kind {
+        ChannelKind::Channel => format!(" #{} ", c.name),
+        ChannelKind::Direct => format!(" @{} ", c.name),
+    };
+    let focused = app.focus == Focus::Messages;
+    let block = panel(Line::from(Span::styled(title, bold())), focused);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+
+    let composer_active = app.focus != Focus::Thread;
+    let ch = composer_height(app, inner.width as usize);
+    let [msgs_area, typing_area, composer_area] = Layout::vertical([
+        Constraint::Min(1),
+        Constraint::Length(1),
+        Constraint::Length(ch),
+    ])
+    .areas(inner);
+
+    let msgs = app.top_level();
+    let selected = (app.focus != Focus::Sidebar).then_some(app.msg_sel);
+    let (lines, ranges) = message_lines(
+        app,
+        &msgs,
+        msgs_area.width as usize,
+        selected.filter(|_| focused || !app.follow),
+        false,
+    );
+    let sel_range = if app.follow {
+        None
+    } else {
+        ranges.get(app.msg_sel).copied()
+    };
+    render_bottom_anchored(f, lines, msgs_area, sel_range);
+
+    draw_typing(f, app, &c.id, typing_area);
+    let placeholder = match c.kind {
+        ChannelKind::Channel => format!("message #{}  (i to write, enter to send)", c.name),
+        ChannelKind::Direct => format!("message @{}", c.name),
+    };
+    draw_composer(f, app, composer_area, placeholder, composer_active);
+}
+
+fn draw_typing(f: &mut Frame, app: &App, channel_id: &str, area: Rect) {
+    let who = app.typing_in(channel_id);
+    let text = match who.as_slice() {
+        [] => return,
+        [one] => format!(" {one} is typing…"),
+        [a, b] => format!(" {a} and {b} are typing…"),
+        _ => " several people are typing…".to_owned(),
+    };
+    f.render_widget(
+        Line::styled(text, dim().add_modifier(Modifier::ITALIC)),
+        area,
+    );
+}
+
+fn draw_thread(f: &mut Frame, app: &App, area: Rect) {
+    let focused = app.focus == Focus::Thread;
+    let block = panel(
+        Line::from(vec![
+            Span::styled(" Thread ", bold()),
+            Span::styled("esc close ", dim()),
+        ]),
+        focused,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let ch = composer_height(app, inner.width as usize);
+    let [msgs_area, composer_area] =
+        Layout::vertical([Constraint::Min(1), Constraint::Length(ch)]).areas(inner);
+    let msgs = app.thread_messages();
+    let (mut lines, ranges) = message_lines(
+        app,
+        &msgs,
+        msgs_area.width as usize,
+        focused.then_some(app.thread_sel),
+        true,
+    );
+    if let Some(&(_, root_end)) = ranges.first() {
+        let n = msgs.len().saturating_sub(1);
+        let label = format!(" {n} {} ", if n == 1 { "reply" } else { "replies" });
+        let w = msgs_area.width as usize;
+        lines.insert(
+            root_end,
+            Line::styled(
+                format!("{label}{}", "─".repeat(w.saturating_sub(label.width()))),
+                dim(),
+            ),
+        );
+    }
+    // Replies sit one line lower because of the "N replies" divider.
+    let sel = ranges.get(app.thread_sel).map(|&(s, e)| {
+        if app.thread_sel == 0 {
+            (s, e)
+        } else {
+            (s + 1, e + 1)
+        }
+    });
+    render_bottom_anchored(f, lines, msgs_area, sel.filter(|_| focused));
+    draw_composer(
+        f,
+        app,
+        composer_area,
+        "reply in thread  (r)".into(),
+        focused,
+    );
+}
+
+// ---- Desk -----------------------------------------------------------------
+
+fn draw_desk(f: &mut Frame, app: &App, area: Rect) {
+    let tickets = app.visible_tickets();
+    let list_h = (tickets.len() as u16 + 3).min(area.height / 2).max(5);
+    let [list_area, detail_area] =
+        Layout::vertical([Constraint::Length(list_h), Constraint::Min(3)]).areas(area);
+
+    let open = tickets
+        .iter()
+        .filter(|t| t.status == TicketStatus::Open)
+        .count();
+    let block = panel(
+        Line::from(vec![
+            Span::styled(" support@ ", bold()),
+            Span::styled(format!("· open {open} · longest waiting first "), dim()),
+        ]),
+        true,
+    );
+    let inner = block.inner(list_area);
+    f.render_widget(block, list_area);
+    let w = inner.width as usize;
+    let header = format!(
+        "   {:<8} {:<18} {:<w_s$} {:<12} {}",
+        "WAITING",
+        "CUSTOMER",
+        "SUBJECT",
+        "ASSIGNEE",
+        "TAGS",
+        w_s = w.saturating_sub(58).max(10)
+    );
+    let mut lines = vec![Line::styled(truncate(&header, w), dim())];
+    for (i, t) in tickets.iter().enumerate() {
+        let waiting = now() - t.waiting_since;
+        let wait_style = if waiting > 3600 && t.status == TicketStatus::Open {
+            fg(Color::Red).add_modifier(Modifier::BOLD)
+        } else {
+            Style::new()
+        };
+        let assignee = match &t.assignee {
+            Some(id) if id == &app.data.me => "you".to_owned(),
+            Some(id) => app.user_name(id).to_owned(),
+            None => "—".to_owned(),
+        };
+        let dot = match (t.status, t.unread) {
+            (TicketStatus::Snoozed, _) => Span::styled(" z ", fg(Color::Blue)),
+            (_, true) => Span::styled(" ● ", fg(Color::Yellow)),
+            _ => Span::raw("   "),
+        };
+        let subject_w = w.saturating_sub(58).max(10);
+        let row_style = if t.unread { bold() } else { Style::new() };
+        let mut line = Line::from(vec![
+            dot,
+            Span::styled(pad(&ago(t.waiting_since), 8), wait_style),
+            Span::raw(" "),
+            Span::styled(pad(&t.customer, 18), row_style),
+            Span::raw(" "),
+            Span::styled(pad(&clean(&t.subject), subject_w), row_style),
+            Span::raw(" "),
+            Span::styled(
+                pad(&assignee, 12),
+                if assignee == "—" {
+                    dim()
+                } else {
+                    Style::new()
+                },
+            ),
+            Span::raw(" "),
+            Span::styled(
+                t.tags
+                    .iter()
+                    .map(|x| format!("#{x}"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                fg(Color::Magenta),
+            ),
+        ]);
+        if i == app.ticket_sel {
+            line = line.style(Style::new().add_modifier(Modifier::REVERSED));
+        }
+        lines.push(line);
+    }
+    if tickets.is_empty() {
+        lines.push(Line::styled("   Queue is empty. 🎉", dim()));
+    }
+    let offset = scroll_for(app.ticket_sel + 1, lines.len(), inner.height as usize);
+    f.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), inner);
+
+    let Some(t) = app.selected_ticket() else {
+        return;
+    };
+    let block = panel(
+        Line::from(Span::styled(
+            format!(
+                " {} ",
+                truncate(
+                    &clean(&t.subject),
+                    detail_area.width.saturating_sub(4) as usize
+                )
+            ),
+            bold(),
+        )),
+        false,
+    );
+    let inner = block.inner(detail_area);
+    f.render_widget(block, detail_area);
+    let w = inner.width as usize;
+    let mut lines = vec![Line::from(vec![
+        Span::styled(format!("{} ", t.customer), bold()),
+        Span::styled(
+            format!(
+                "· {} · {} ",
+                t.inbox,
+                match t.status {
+                    TicketStatus::Open => "open",
+                    TicketStatus::Snoozed => "snoozed",
+                    TicketStatus::Closed => "closed",
+                }
+            ),
+            dim(),
+        ),
+    ])];
+    for m in &t.messages {
+        lines.push(Line::raw(""));
+        let (who, style) = if m.note {
+            (format!("{} · internal note", m.from), fg(Color::Yellow))
+        } else {
+            (m.from.clone(), author_style(&m.from))
+        };
+        lines.push(Line::from(vec![
+            Span::styled(who, style.add_modifier(Modifier::BOLD)),
+            Span::styled(format!(" · {}", clock(m.at)), dim()),
+        ]));
+        for row in wrap(&clean(&m.body), w.saturating_sub(2)) {
+            let line = Line::from(vec![
+                Span::styled(if m.note { "┃ " } else { "  " }, fg(Color::Yellow)),
+                Span::raw(row),
+            ]);
+            lines.push(line);
+        }
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+// ---- Overlays -------------------------------------------------------------
+
+fn centered(area: Rect, w: u16, h: u16) -> Rect {
+    let w = w.min(area.width.saturating_sub(2));
+    let h = h.min(area.height.saturating_sub(2));
+    Rect {
+        x: area.x + (area.width - w) / 2,
+        y: area.y + (area.height - h) / 3,
+        width: w,
+        height: h,
+    }
+}
+
+fn draw_palette(f: &mut Frame, app: &App) {
+    let area = centered(f.area(), 70, 18);
+    f.render_widget(Clear, area);
+    let block = panel(
+        Line::from(Span::styled(" Go to or do anything ", bold())),
+        true,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let [input, list] = Layout::vertical([Constraint::Length(2), Constraint::Min(1)]).areas(inner);
+    f.render_widget(
+        Paragraph::new(vec![
+            Line::from(vec![
+                Span::styled("› ", fg(ACCENT)),
+                Span::raw(app.palette_query.clone()),
+                Span::styled("▏", fg(ACCENT)),
+            ]),
+            Line::styled("─".repeat(input.width as usize), dim()),
+        ]),
+        input,
+    );
+    let items = app.palette_items();
+    let h = list.height as usize;
+    let offset = scroll_for(app.palette_sel, items.len(), h);
+    let w = list.width as usize;
+    let lines: Vec<Line> = items
+        .iter()
+        .enumerate()
+        .skip(offset)
+        .take(h)
+        .map(|(i, it)| {
+            let hint_w = it.hint.width() + 1;
+            let mut line = Line::from(vec![
+                Span::raw(" "),
+                Span::raw(pad(&it.label, w.saturating_sub(hint_w + 2))),
+                Span::styled(format!(" {}", it.hint), dim()),
+            ]);
+            if i == app.palette_sel {
+                line = line.style(fg(ACCENT).add_modifier(Modifier::REVERSED));
+            }
+            line
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), list);
+}
+
+fn draw_help(f: &mut Frame, _app: &App) {
+    let area = centered(f.area(), 76, 30);
+    f.render_widget(Clear, area);
+    let block = panel(
+        Line::from(Span::styled(" Keys — any key closes ", bold())),
+        true,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let mut seen = Vec::new();
+    let mut entries: Vec<(String, &str)> = Vec::new();
+    for b in BINDINGS {
+        if let Some(e) = entries.iter_mut().find(|(_, h)| *h == b.help) {
+            e.0 = format!("{} {}", e.0, b.keys);
+            continue;
+        }
+        seen.push(b.help);
+        entries.push((b.keys.to_owned(), b.help));
+    }
+    entries.push(("insert: enter".into(), "send"));
+    entries.push(("insert: alt-enter".into(), "new line"));
+    entries.push((":q  :status away".into(), "commands"));
+    let col = (inner.width / 2) as usize;
+    let rows = entries.len().div_ceil(2);
+    let lines: Vec<Line> = (0..rows)
+        .map(|r| {
+            let mut spans = Vec::new();
+            for c in 0..2 {
+                if let Some((k, h)) = entries.get(r + c * rows) {
+                    spans.push(Span::styled(
+                        pad(&format!(" {k}"), 16),
+                        fg(ACCENT).add_modifier(Modifier::BOLD),
+                    ));
+                    spans.push(Span::raw(pad(h, col.saturating_sub(16))));
+                }
+            }
+            Line::from(spans)
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_react(f: &mut Frame, app: &App, body: Rect) {
+    let w = (REACTIONS.len() * 5 + 4) as u16;
+    let area = Rect {
+        x: body.x + body.width.saturating_sub(w + 2) / 2,
+        y: body.bottom().saturating_sub(6),
+        width: w.min(body.width),
+        height: 3,
+    };
+    f.render_widget(Clear, area);
+    let block = panel(Line::from(" React 1-8 "), true);
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let spans: Vec<Span> = REACTIONS
+        .iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let style = if i == app.react_sel {
+                fg(ACCENT).add_modifier(Modifier::REVERSED)
+            } else {
+                Style::new()
+            };
+            Span::styled(format!(" {}{} ", i + 1, e), style)
+        })
+        .collect();
+    f.render_widget(Line::from(spans), inner);
+}
+
+fn draw_which_key(f: &mut Frame, app: &App, body: Rect) {
+    let next = app.which_key();
+    if next.is_empty() {
+        return;
+    }
+    let prefix_len = app.pending.join(" ").len() + 1;
+    let h = next.len() as u16 + 2;
+    let w = 30;
+    let area = Rect {
+        x: body.right().saturating_sub(w + 1),
+        y: body.bottom().saturating_sub(h + 1),
+        width: w,
+        height: h,
+    };
+    f.render_widget(Clear, area);
+    let block = panel(
+        Line::from(Span::styled(
+            format!(" {} … ", app.pending.join(" ")),
+            bold(),
+        )),
+        true,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let lines: Vec<Line> = next
+        .iter()
+        .map(|b| {
+            Line::from(vec![
+                Span::styled(
+                    format!(" {:<4}", &b.keys[prefix_len..]),
+                    fg(ACCENT).add_modifier(Modifier::BOLD),
+                ),
+                Span::raw(b.help),
+            ])
+        })
+        .collect();
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wrap_respects_width_and_wide_chars() {
+        assert_eq!(wrap("one two three", 7), vec!["one two", "three"]);
+        assert_eq!(wrap("abcdefgh", 3), vec!["abc", "def", "gh"]);
+        assert!(wrap("🎉🎉🎉🎉", 4).iter().all(|l| l.width() <= 4));
+        assert_eq!(wrap("a\nb", 10), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn clean_strips_escape_sequences() {
+        assert_eq!(
+            clean("hi\x1b]52;c;ZXZpbA==\x07there\n"),
+            "hi]52;c;ZXZpbA==there\n"
+        );
+    }
+
+    #[test]
+    fn scroll_keeps_selection_visible() {
+        // 100 lines, 10 visible: default bottom; selected near top scrolls up.
+        assert_eq!(message_scroll(100, 10, None), 90);
+        assert_eq!(message_scroll(100, 10, Some((5, 8))), 5);
+        assert_eq!(message_scroll(100, 10, Some((95, 98))), 90);
+    }
+}
+
+#[cfg(test)]
+mod render_tests {
+    use super::super::app::App;
+    use super::super::keymap::{Action, Tab};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn screen(app: &App, w: u16, h: u16) -> String {
+        let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
+        t.draw(|f| super::draw(f, app)).unwrap();
+        let buf = t.backend().buffer();
+        (0..h)
+            .map(|y| {
+                let mut row = String::new();
+                let mut x = 0;
+                while x < w {
+                    let sym = buf[(x, y)].symbol();
+                    row.push_str(sym);
+                    x += unicode_width::UnicodeWidthStr::width(sym).max(1) as u16;
+                }
+                row.trim_end().to_owned()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    fn demo_app() -> App {
+        App::new(
+            outpost_core::demo::snapshot(chrono::Local::now().timestamp()),
+            true,
+        )
+    }
+
+    #[test]
+    fn renders_every_tab_at_odd_sizes_without_panicking() {
+        let mut app = demo_app();
+        for tab in [Tab::Activity, Tab::Chat, Tab::Desk] {
+            app.apply(Action::GoTab(tab));
+            for (w, h) in [(20, 6), (60, 16), (80, 24), (200, 60)] {
+                screen(&app, w, h);
+            }
+        }
+        app.apply(Action::GoTab(Tab::Chat));
+        app.apply(Action::Open);
+        for (w, h) in [(20, 6), (80, 24), (140, 40)] {
+            screen(&app, w, h);
+        }
+    }
+
+    #[test]
+    fn chat_shows_grouped_header_and_reactions() {
+        let app = demo_app();
+        let s = screen(&app, 120, 36);
+        assert!(s.contains("#backend"), "{s}");
+        assert!(s.contains("anna ·"), "{s}");
+        assert!(s.contains("↳ 2 replies"), "{s}");
+        assert!(s.contains("reconnects-before-after.png"), "{s}");
+    }
+
+    /// `cargo test -p outpost print_screens -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn print_screens() {
+        let mut app = demo_app();
+        for (tab, label) in [
+            (Tab::Chat, "CHAT"),
+            (Tab::Activity, "ACTIVITY"),
+            (Tab::Desk, "DESK"),
+        ] {
+            app.apply(Action::GoTab(tab));
+            println!("==== {label}\n{}", screen(&app, 120, 34));
+        }
+        app.apply(Action::GoTab(Tab::Chat));
+        app.msg_sel = app.top_level().iter().position(|m| m.id == "b4").unwrap();
+        app.follow = false;
+        app.apply(Action::Open);
+        println!("==== THREAD\n{}", screen(&app, 120, 34));
+        app.apply(Action::Palette);
+        println!("==== PALETTE\n{}", screen(&app, 120, 34));
+    }
+}
