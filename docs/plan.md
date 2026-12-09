@@ -100,6 +100,13 @@ survive quit.
 
 ## M4 — Help Desk (≈2–3 weeks)
 
+**Status (2026-12-09):** list, read, status, assign, reply and internal note
+done (TUI: `r` / `n` open `$EDITOR`, then a y/e/n confirmation; commands
+`desk reply` / `desk note`). The server addresses replies from the
+conversation, as the web app does. Not yet: reply-all and Cc override,
+forward, new outbound email, tags, HTML email to text, `To/Cc/Subject` header
+block in the editor.
+
 - Core: inboxes, conversation list with status/assignee/tag filters, thread,
   status changes, assign, tags (cache + socket updates).
 - Desk tab layout and keys (`s`/`c`/`O`/`A`/`t`/`n`/`r`/`R`).

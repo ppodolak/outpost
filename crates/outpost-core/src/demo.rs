@@ -544,6 +544,22 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
                 message_id,
             }]
         }
+        Command::DeskReply {
+            ticket_id,
+            text,
+            note,
+            ..
+        } => update_ticket(state, &ticket_id, |t| {
+            t.messages.push(TicketMessage {
+                from: "you".into(),
+                at: now(),
+                body: text,
+                note,
+            });
+            if !note {
+                t.waiting_since = now();
+            }
+        }),
         Command::MarkRead { .. }
         | Command::LoadChannel { .. }
         | Command::LoadTicket { .. }

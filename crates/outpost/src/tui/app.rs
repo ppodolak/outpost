@@ -129,6 +129,10 @@ pub struct App {
     pub editing: Option<(Id, Id)>,
     /// (channel, message) a pending `dd` will delete once confirmed.
     pub confirm_delete: Option<(Id, Id)>,
+    /// Help desk reply (false) or note (true) being written in `$EDITOR` for a ticket.
+    pub desk_compose: Option<(Id, bool)>,
+    /// Written and waiting for y/n: ticket, note?, text.
+    pub desk_pending: Option<(Id, bool, String)>,
     pub results_title: String,
     typing_sent: Option<Instant>,
 }
@@ -176,6 +180,8 @@ impl App {
             media_requests: Vec::new(),
             editing: None,
             confirm_delete: None,
+            desk_compose: None,
+            desk_pending: None,
             results_title: String::new(),
             typing_sent: None,
         };
@@ -207,7 +213,7 @@ impl App {
     /// Keeps one draft per conversation: stores the composer under its key
     /// and loads the draft of the conversation now in focus.
     fn sync_composer(&mut self) {
-        if self.editing.is_some() {
+        if self.editing.is_some() || self.desk_compose.is_some() || self.desk_pending.is_some() {
             return;
         }
         let stored = self
@@ -439,6 +445,28 @@ impl App {
             Mode::Preview => self.on_preview_key(key),
             Mode::Confirm => {
                 self.mode = Mode::Normal;
+                if let Some((ticket_id, note, text)) = self.desk_pending.take() {
+                    return match key.code {
+                        KeyCode::Char('y') => vec![Command::DeskReply {
+                            ticket_id,
+                            text,
+                            note,
+                            files: vec![],
+                        }],
+                        KeyCode::Char('e') => {
+                            // Back to the editor with the text kept.
+                            self.composer = text;
+                            self.desk_compose = Some((ticket_id, note));
+                            self.editor_request = true;
+                            vec![]
+                        }
+                        _ => {
+                            self.drafts.insert(format!("desk/{ticket_id}/{note}"), text);
+                            self.dirty_drafts.push(format!("desk/{ticket_id}/{note}"));
+                            self.say("not sent; kept as a draft".into())
+                        }
+                    };
+                }
                 match (key.code, self.confirm_delete.take()) {
                     (KeyCode::Char('y'), Some((channel_id, message_id))) => vec![Command::Delete {
                         channel_id,
@@ -974,6 +1002,9 @@ impl App {
                 self.mode = Mode::Insert;
             }
             Action::Insert => return self.say("switch to Chat (2) to write a message".into()),
+            Action::ReplyInThread if self.tab == Tab::Desk => return self.desk_write(false),
+            Action::DeskNote if self.tab == Tab::Desk => return self.desk_write(true),
+            Action::DeskNote => {}
             Action::ReplyInThread => {
                 if self.tab == Tab::Chat
                     && let Some(m) = self.selected_message()
@@ -1290,8 +1321,54 @@ impl App {
 
     /// Text back from `$EDITOR`: replaces the composer, keeps insert mode.
     pub fn set_composer_from_editor(&mut self, text: String) {
-        self.composer = text.trim_end_matches('\n').to_owned();
+        let text = text.trim_end_matches('\n').to_owned();
+        if let Some((ticket_id, note)) = self.desk_compose.take() {
+            // Desk replies go out as email: confirm before sending (ADR-0010).
+            self.composer = self
+                .drafts
+                .get(&self.composer_key)
+                .cloned()
+                .unwrap_or_default();
+            if text.trim().is_empty() {
+                self.mode = Mode::Normal;
+                self.say("empty, nothing sent".into());
+                return;
+            }
+            self.desk_pending = Some((ticket_id, note, text));
+            self.mode = Mode::Confirm;
+            return;
+        }
+        self.composer = text;
         self.mode = Mode::Insert;
+    }
+
+    /// The editor gave up: forget a Desk compose in progress.
+    pub fn editor_failed(&mut self) {
+        if self.desk_compose.take().is_some() {
+            self.composer = self
+                .drafts
+                .get(&self.composer_key)
+                .cloned()
+                .unwrap_or_default();
+            self.mode = Mode::Normal;
+        }
+    }
+
+    fn desk_write(&mut self, note: bool) -> Vec<Command> {
+        let Some(t) = self.selected_ticket() else {
+            return vec![];
+        };
+        let id = t.id.clone();
+        // The editor works on the composer buffer; park the chat draft first.
+        self.sync_composer();
+        self.composer = self
+            .drafts
+            .get(&format!("desk/{id}/{note}"))
+            .cloned()
+            .unwrap_or_default();
+        self.desk_compose = Some((id, note));
+        self.editor_request = true;
+        vec![]
     }
 
     /// Tab: complete `@person`, `#channel` or `:emoji:` at the cursor (end).
@@ -1973,6 +2050,37 @@ mod tests {
             a.flash
                 .as_ref()
                 .is_some_and(|(m, _)| m.contains(":smile:") && m.contains(":sparkles:"))
+        );
+    }
+
+    #[test]
+    fn desk_reply_goes_through_editor_and_confirmation() {
+        let mut a = app();
+        typed(&mut a, "i");
+        typed(&mut a, "chat draft");
+        a.on_key(code(KeyCode::Esc));
+        typed(&mut a, "3");
+        let ticket = a.selected_ticket().unwrap().id.clone();
+        typed(&mut a, "r");
+        assert!(a.editor_request);
+        a.editor_request = false;
+        a.set_composer_from_editor("We reissued the invoice.\n".into());
+        assert_eq!(a.mode, Mode::Confirm);
+        let cmds = typed(&mut a, "y");
+        assert!(
+            matches!(&cmds[..], [Command::DeskReply { ticket_id, note: false, text, .. }] if *ticket_id == ticket && text == "We reissued the invoice.")
+        );
+        typed(&mut a, "2");
+        assert_eq!(a.composer, "chat draft", "chat draft untouched");
+        // A note kept as draft on "n".
+        typed(&mut a, "3n");
+        a.set_composer_from_editor("internal".into());
+        typed(&mut a, "n");
+        assert_eq!(
+            a.drafts
+                .get(&format!("desk/{ticket}/true"))
+                .map(String::as_str),
+            Some("internal")
         );
     }
 

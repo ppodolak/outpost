@@ -276,8 +276,29 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::raw(format!(":{}", app.cmdline)));
         spans.push(Span::styled("▏", fg(ACCENT)));
     } else if app.mode == Mode::Confirm {
+        let text = match &app.desk_pending {
+            Some((ticket_id, note, body)) => {
+                let who = app
+                    .data
+                    .tickets
+                    .iter()
+                    .find(|t| &t.id == ticket_id)
+                    .map(|t| t.customer.clone())
+                    .unwrap_or_default();
+                let what = if *note {
+                    "add internal note".to_owned()
+                } else {
+                    format!("send reply to {who}")
+                };
+                format!(
+                    "{what} ({} lines)? y sends · e edits · any other key keeps a draft",
+                    body.lines().count()
+                )
+            }
+            None => "delete this message? y deletes, any other key keeps it".into(),
+        };
         spans.push(Span::styled(
-            "delete this message? y deletes, any other key keeps it",
+            text,
             fg(Color::Red).add_modifier(Modifier::BOLD),
         ));
     } else if app.mode == Mode::Search {

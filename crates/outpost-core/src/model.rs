@@ -219,6 +219,13 @@ pub enum Command {
         thread_root: Option<Id>,
         typing: bool,
     },
+    /// Help desk: email reply to the customer, or an internal note.
+    DeskReply {
+        ticket_id: Id,
+        text: String,
+        note: bool,
+        files: Vec<std::path::PathBuf>,
+    },
     /// Fetch a channel's recent history (the UI opened it, nothing cached).
     LoadChannel {
         channel_id: Id,

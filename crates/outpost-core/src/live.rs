@@ -637,6 +637,39 @@ impl Live {
                 Ok(vec![Event::TicketUpdated(t.clone())])
             }
             send @ Command::Send { .. } => self.send(send, client_id()).await,
+            Command::DeskReply {
+                ticket_id,
+                text,
+                note,
+                files,
+            } => {
+                use ops::create_message::{MessageStatus, MessageType, Variables};
+                // The server addresses the reply from the conversation (as the web app does).
+                let vars = Variables {
+                    conversation_id: ticket_id.clone(),
+                    type_: if note {
+                        MessageType::Note
+                    } else {
+                        MessageType::EmailOut
+                    },
+                    status: MessageStatus::Sent,
+                    content: Some(text),
+                    html: None,
+                    mentions: None,
+                    thread_id: None,
+                    send_to_channel: None,
+                    attachments: None,
+                    email_details: None,
+                    sender_socket_id: None,
+                    client_message_id: Some(client_id()),
+                };
+                let data = self
+                    .api
+                    .run_with_files::<ops::CreateMessage>(vars, &files)
+                    .await?;
+                mutation_ok(&data, "createMessage")?;
+                self.refresh_ticket(&ticket_id).await
+            }
             Command::React {
                 channel_id,
                 message_id,

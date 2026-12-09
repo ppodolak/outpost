@@ -28,6 +28,7 @@ and your messages, reactions and ticket actions apply locally.
 | `g p`, `:pins` | pinned messages |
 | `]u` | next unread conversation |
 | `c` `s` `O` `A` | Desk: close, snooze, reopen, assign to me |
+| `r`, `n` | Desk: reply by email / internal note in `$EDITOR`, then confirm |
 | `o`, `D` | open an attachment (image viewer, text preview) / save it to Downloads |
 | `/` | search messages |
 | `:attach <path>` | attach a file; dropping a file on the terminal works too |
@@ -54,6 +55,8 @@ outpost unread
 outpost status [set online|away|dnd|invisible]
 outpost desk list [--status open|snoozed|closed|all]
 outpost desk read <id>
+outpost desk reply <id> "text"            # or pipe the body; --attach file
+outpost desk note <id> "internal text"
 outpost desk set <id> --status closed --assign me
 outpost search "rollback" [--desk]
 ```

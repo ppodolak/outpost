@@ -238,12 +238,14 @@ async fn run(
             match edit_in_editor(&mut terminal, &app.composer) {
                 Ok(Some(text)) => app.set_composer_from_editor(text),
                 Ok(None) => {
+                    app.editor_failed();
                     app.flash = Some((
                         "editor exited with an error; composer unchanged".into(),
                         std::time::Instant::now(),
                     ))
                 }
                 Err(e) => {
+                    app.editor_failed();
                     app.flash = Some((
                         format!("could not run the editor: {e}"),
                         std::time::Instant::now(),

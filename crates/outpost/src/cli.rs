@@ -82,6 +82,15 @@ pub enum DeskCmd {
     },
     /// Print a conversation.
     Read { id: String },
+    /// Reply to the customer by email. Without TEXT the body is read from stdin.
+    Reply {
+        id: String,
+        text: Option<String>,
+        #[arg(long = "attach")]
+        files: Vec<PathBuf>,
+    },
+    /// Add an internal note (never sent to the customer).
+    Note { id: String, text: Option<String> },
     /// Change status or assignee.
     Set {
         id: String,
@@ -711,6 +720,30 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
                         println!("    {line}");
                     }
                 }
+            }
+        }
+        DeskCmd::Reply { .. } | DeskCmd::Note { .. } => {
+            let (id, text, note, files) = match cmd {
+                DeskCmd::Reply { id, text, files } => (id, text, false, files),
+                DeskCmd::Note { id, text } => (id, text, true, vec![]),
+                _ => unreachable!(),
+            };
+            find(src.snap(), &id)?;
+            let text = body(text)?;
+            if text.trim().is_empty() && files.is_empty() {
+                return Err(Error::Config("nothing to send".into()));
+            }
+            let ev = src
+                .exec(Command::DeskReply {
+                    ticket_id: id.clone(),
+                    text,
+                    note,
+                    files,
+                })
+                .await?;
+            match ev.into_iter().last() {
+                Some(Event::TicketUpdated(t)) if json => print_json(&to_json(&t)),
+                _ => eprintln!("{} added to {id}", if note { "note" } else { "reply" }),
             }
         }
         DeskCmd::Set { id, status, assign } => {
