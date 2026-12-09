@@ -233,6 +233,24 @@ async fn run(
         } else if app.search_request.take().is_some() {
             app.set_results(vec![]);
         }
+        if app.editor_request {
+            app.editor_request = false;
+            match edit_in_editor(&mut terminal, &app.composer) {
+                Ok(Some(text)) => app.set_composer_from_editor(text),
+                Ok(None) => {
+                    app.flash = Some((
+                        "editor exited with an error; composer unchanged".into(),
+                        std::time::Instant::now(),
+                    ))
+                }
+                Err(e) => {
+                    app.flash = Some((
+                        format!("could not run the editor: {e}"),
+                        std::time::Instant::now(),
+                    ))
+                }
+            }
+        }
         if app.suspend {
             app.suspend = false;
             suspend(&mut terminal);
@@ -293,6 +311,50 @@ fn handle_media(app: &mut App, media: &Media, req: MediaRequest) {
             Err(e) => say(app, format!("{e}")),
         },
     }
+}
+
+/// ctrl-e (ADR-0010): hands the terminal to `$VISUAL` / `$EDITOR` / `vi` on a
+/// private temp file holding the composer. `None` when the editor failed.
+fn edit_in_editor(
+    terminal: &mut ratatui::DefaultTerminal,
+    text: &str,
+) -> std::io::Result<Option<String>> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path =
+        std::env::temp_dir().join(format!("outpost-{}-{}.md", std::process::id(), view::now()));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)?;
+    f.write_all(text.as_bytes())?;
+    drop(f);
+    let editor = std::env::var("VISUAL")
+        .or_else(|_| std::env::var("EDITOR"))
+        .unwrap_or_else(|_| "vi".into());
+    let mut argv = editor.split_whitespace();
+    let program = argv.next().unwrap_or("vi").to_owned();
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+    ratatui::restore();
+    // argv, not a shell: `code -w` works, shell syntax in $EDITOR does not.
+    let status = std::process::Command::new(&program)
+        .args(argv)
+        .arg(&path)
+        .status();
+    *terminal = ratatui::init();
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+    let _ = terminal.clear();
+    let result = match status {
+        Ok(s) if s.success() => Some(std::fs::read_to_string(&path)?),
+        Ok(_) => None,
+        Err(e) => {
+            let _ = std::fs::remove_file(&path);
+            return Err(e);
+        }
+    };
+    let _ = std::fs::remove_file(&path);
+    Ok(result)
 }
 
 /// ctrl-z: give the terminal back, stop until `fg`, then take it again.

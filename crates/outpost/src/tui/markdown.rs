@@ -15,7 +15,7 @@ use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 use super::view::{dim, fg};
 
-const SHORTCODES: &[(&str, &str)] = &[
+pub const SHORTCODES: &[(&str, &str)] = &[
     ("+1", "👍"),
     ("thumbsup", "👍"),
     ("-1", "👎"),

@@ -107,6 +107,8 @@ pub struct App {
     requested: std::collections::HashSet<Id>,
     /// Set by ctrl-z; the run loop hands the terminal back to the shell.
     pub suspend: bool,
+    /// Set by ctrl-e / `:e`; the run loop opens `$EDITOR` on the composer.
+    pub editor_request: bool,
     pub keymap: Keymap,
     /// Unsent text per conversation key (channel, or channel/thread root).
     pub drafts: BTreeMap<String, String>,
@@ -157,6 +159,7 @@ impl App {
             quit: false,
             requested: std::collections::HashSet::new(),
             suspend: false,
+            editor_request: false,
             keymap: Keymap::default(),
             drafts: BTreeMap::new(),
             composer_key: String::new(),
@@ -553,6 +556,8 @@ impl App {
                 self.composer.truncate(cut);
             }
             KeyCode::Char('u') if ctrl => self.composer.clear(),
+            KeyCode::Char('e') if ctrl => self.editor_request = true,
+            KeyCode::Tab => return self.complete(),
             KeyCode::Char('c') if ctrl => self.mode = Mode::Normal,
             KeyCode::Char(c) if !ctrl => self.composer.push(c),
             _ => {}
@@ -903,6 +908,13 @@ impl App {
                 }
             }
             (Some("pins"), _) => return self.apply(Action::ShowPins),
+            (Some("e" | "edit"), None) if self.tab == Tab::Chat => {
+                if self.focus == Focus::Sidebar {
+                    self.focus = Focus::Messages;
+                }
+                self.mode = Mode::Insert;
+                self.editor_request = true;
+            }
             (Some("detach"), _) => {
                 self.pending_files.clear();
                 return self.say("attachments removed".into());
@@ -1273,6 +1285,74 @@ impl App {
                 status,
             }],
             _ => vec![],
+        }
+    }
+
+    /// Text back from `$EDITOR`: replaces the composer, keeps insert mode.
+    pub fn set_composer_from_editor(&mut self, text: String) {
+        self.composer = text.trim_end_matches('\n').to_owned();
+        self.mode = Mode::Insert;
+    }
+
+    /// Tab: complete `@person`, `#channel` or `:emoji:` at the cursor (end).
+    fn complete(&mut self) -> Vec<Command> {
+        let start = self
+            .composer
+            .rfind(char::is_whitespace)
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        let word = self.composer[start..].to_owned();
+        let (sigil, prefix) = match word.chars().next() {
+            Some(c @ ('@' | '#' | ':')) => (c, word[1..].to_lowercase()),
+            _ => return vec![],
+        };
+        let mut options: Vec<String> = match sigil {
+            '@' => self
+                .data
+                .users
+                .values()
+                .filter(|u| u.id != self.data.me)
+                .map(|u| format!("@{} ", u.name))
+                .collect(),
+            '#' => self
+                .data
+                .channels
+                .iter()
+                .filter(|c| c.kind == ChannelKind::Channel)
+                .map(|c| format!("#{} ", c.name))
+                .collect(),
+            _ => super::markdown::SHORTCODES
+                .iter()
+                .map(|(k, _)| format!(":{k}: "))
+                .collect(),
+        };
+        options.retain(|o| o[1..].to_lowercase().starts_with(&prefix));
+        options.sort();
+        options.dedup();
+        match options.as_slice() {
+            [] => self.say(format!("nothing matches {word}")),
+            [one] => {
+                self.composer.replace_range(start.., one);
+                vec![]
+            }
+            many => {
+                // Extend to the common prefix and show the candidates.
+                let common = many
+                    .iter()
+                    .skip(1)
+                    .fold(many[0].trim_end().to_owned(), |acc, o| {
+                        acc.chars()
+                            .zip(o.chars())
+                            .take_while(|(a, b)| a.eq_ignore_ascii_case(b))
+                            .map(|(a, _)| a)
+                            .collect()
+                    });
+                if common.len() > word.len() {
+                    self.composer.replace_range(start.., &common);
+                }
+                let shown: Vec<&str> = many.iter().take(8).map(|o| o.trim_end()).collect();
+                self.say(shown.join("  "))
+            }
         }
     }
 
@@ -1871,6 +1951,28 @@ mod tests {
         assert!(
             cmds.iter()
                 .any(|c| matches!(c, Command::Typing { typing: false, .. }))
+        );
+    }
+
+    #[test]
+    fn tab_completes_people_channels_and_emoji() {
+        let mut a = app();
+        typed(&mut a, "i");
+        typed(&mut a, "hi @an");
+        a.on_key(code(KeyCode::Tab));
+        assert_eq!(a.composer, "hi @anna ");
+        typed(&mut a, "see #sup");
+        a.on_key(code(KeyCode::Tab));
+        assert_eq!(a.composer, "hi @anna see #support-team ");
+        typed(&mut a, ":tad");
+        a.on_key(code(KeyCode::Tab));
+        assert!(a.composer.ends_with(":tada: "), "{}", a.composer);
+        typed(&mut a, ":s");
+        a.on_key(code(KeyCode::Tab));
+        assert!(
+            a.flash
+                .as_ref()
+                .is_some_and(|(m, _)| m.contains(":smile:") && m.contains(":sparkles:"))
         );
     }
 

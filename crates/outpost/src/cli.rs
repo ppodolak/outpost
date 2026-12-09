@@ -522,6 +522,53 @@ fn confirm(question: &str) -> Result<bool> {
     Ok(line.trim().eq_ignore_ascii_case("y"))
 }
 
+/// `outpost status` shows your availability; `outpost status set <state>` changes it.
+pub async fn status(
+    set: Option<String>,
+    demo: bool,
+    profile: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    let mut src = Source::open(demo, profile).await?;
+    let me = src.snap().me.clone();
+    let mut presence = src
+        .snap()
+        .users
+        .get(&me)
+        .map(|u| u.presence)
+        .unwrap_or(Presence::Offline);
+    if let Some(state) = set {
+        let wanted = match state.as_str() {
+            "online" => Presence::Online,
+            "away" => Presence::Away,
+            "dnd" => Presence::Dnd,
+            "invisible" | "offline" => Presence::Offline,
+            other => {
+                return Err(Error::Config(format!(
+                    "unknown status `{other}` (online, away, dnd, invisible)"
+                )));
+            }
+        };
+        for e in src.exec(Command::SetPresence(wanted)).await? {
+            if let Event::PresenceChanged { presence: p, .. } = e {
+                presence = p;
+            }
+        }
+    }
+    let name = match presence {
+        Presence::Online => "online",
+        Presence::Away => "away",
+        Presence::Dnd => "dnd",
+        Presence::Offline => "invisible",
+    };
+    if json {
+        print_json(&json!({ "user_id": me, "status": name }));
+    } else {
+        println!("{name}  ({})", user_name(src.snap(), &me));
+    }
+    Ok(())
+}
+
 pub async fn unread(demo: bool, profile: Option<&str>, json: bool) -> Result<()> {
     let src = Source::open(demo, profile).await?;
     let snap = src.snap();

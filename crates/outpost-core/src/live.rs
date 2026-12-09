@@ -450,6 +450,26 @@ impl Live {
         if let Some(u) = users.get_mut(&me) {
             u.presence = Presence::Online;
         }
+        // Chosen availability (away, dnd, invisible); online/offline arrives from the socket.
+        let statuses = self
+            .api
+            .run::<ops::TeamChatStatuses>(ops::team_chat_statuses::Variables {})
+            .await?;
+        for st in statuses["teamChatStatuses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let presence = match st["availability"]["value"].as_str() {
+                Some("away") => Presence::Away,
+                Some("dnd") => Presence::Dnd,
+                Some("invisible") => Presence::Offline,
+                _ => continue,
+            };
+            if let Some(u) = users.get_mut(st["userId"].as_str().unwrap_or("")) {
+                u.presence = presence;
+            }
+        }
 
         let unread_data = self
             .api
@@ -616,45 +636,7 @@ impl Live {
                 t.messages = msgs;
                 Ok(vec![Event::TicketUpdated(t.clone())])
             }
-            Command::Send {
-                channel_id,
-                text,
-                thread_root,
-                files,
-            } => {
-                use ops::create_message::{MessageStatus, MessageType, Variables};
-                let vars = Variables {
-                    conversation_id: channel_id.clone(),
-                    type_: MessageType::Chat,
-                    status: MessageStatus::Sent,
-                    content: Some(text),
-                    html: None,
-                    mentions: None,
-                    thread_id: thread_root.clone(),
-                    send_to_channel: None,
-                    attachments: None,
-                    email_details: None,
-                    sender_socket_id: None,
-                    client_message_id: None,
-                };
-                let data = self
-                    .api
-                    .run_with_files::<ops::CreateMessage>(vars, &files)
-                    .await?;
-                mutation_ok(&data, "createMessage")?;
-                // Our own sockets are excluded from the broadcast: apply the result here.
-                let mut m = message(&data["createMessage"]["message"], &channel_id, &self.me);
-                m.author_id = self.me.clone();
-                m.thread_root = thread_root.clone();
-                let mut out = vec![Event::MessageCreated(m.clone())];
-                let list = self.state.messages.entry(channel_id).or_default();
-                if let Some(root) = thread_root.and_then(|r| list.iter_mut().find(|x| x.id == r)) {
-                    root.reply_count += 1;
-                    out.push(Event::MessageUpdated(root.clone()));
-                }
-                list.push(m);
-                Ok(out)
-            }
+            send @ Command::Send { .. } => self.send(send, client_id()).await,
             Command::React {
                 channel_id,
                 message_id,
@@ -875,6 +857,52 @@ impl Live {
         }
     }
 
+    /// `client_id` stays the same across retries, so the server can drop a
+    /// duplicate when a send that timed out had in fact arrived.
+    async fn send(&mut self, cmd: Command, client_id: String) -> Result<Vec<Event>> {
+        use ops::create_message::{MessageStatus, MessageType, Variables};
+        let Command::Send {
+            channel_id,
+            text,
+            thread_root,
+            files,
+        } = cmd
+        else {
+            return Ok(vec![]);
+        };
+        let vars = Variables {
+            conversation_id: channel_id.clone(),
+            type_: MessageType::Chat,
+            status: MessageStatus::Sent,
+            content: Some(text),
+            html: None,
+            mentions: None,
+            thread_id: thread_root.clone(),
+            send_to_channel: None,
+            attachments: None,
+            email_details: None,
+            sender_socket_id: None,
+            client_message_id: Some(client_id),
+        };
+        let data = self
+            .api
+            .run_with_files::<ops::CreateMessage>(vars, &files)
+            .await?;
+        mutation_ok(&data, "createMessage")?;
+        // Our own sockets are excluded from the broadcast: apply the result here.
+        let mut m = message(&data["createMessage"]["message"], &channel_id, &self.me);
+        m.author_id = self.me.clone();
+        m.thread_root = thread_root.clone();
+        let mut out = vec![Event::MessageCreated(m.clone())];
+        let list = self.state.messages.entry(channel_id).or_default();
+        if let Some(root) = thread_root.and_then(|r| list.iter_mut().find(|x| x.id == r)) {
+            root.reply_count += 1;
+            out.push(Event::MessageUpdated(root.clone()));
+        }
+        list.push(m);
+        Ok(out)
+    }
+
     pub fn snapshot(&self) -> &Snapshot {
         &self.state
     }
@@ -1042,11 +1070,25 @@ impl Live {
         });
 
         let mut connected_before = false;
+        // Sends that failed on the network, retried after the next reconnect.
+        let mut outbox: Vec<(String, Command)> = Vec::new();
         loop {
             let produced = tokio::select! {
                 cmd = commands.recv() => {
                     let Some(cmd) = cmd else { return };
-                    self.handle(cmd).await
+                    match cmd {
+                        send @ Command::Send { .. } => {
+                            let id = client_id();
+                            match self.send(send.clone(), id.clone()).await {
+                                Err(Error::Network(e)) => {
+                                    outbox.push((id, send));
+                                    Err(Error::Network(format!("{e}; message queued, it will be sent when the connection is back")))
+                                }
+                                other => other,
+                            }
+                        }
+                        other => self.handle(other).await,
+                    }
                 }
                 Some((name, args)) = sock_rx.recv() => {
                     let tickets: Vec<Id> = self.state.tickets.iter().map(|t| t.id.clone()).collect();
@@ -1062,7 +1104,17 @@ impl Live {
                 Some(up) = conn_rx.recv() => {
                     if up && connected_before {
                         // Reconnected: whatever happened meanwhile is only in a fresh load.
-                        self.load().await.map(|s| vec![Event::Resynced(s)])
+                        let mut out = self.load().await.map(|s| vec![Event::Resynced(s)]);
+                        let mut still = Vec::new();
+                        for (id, send) in std::mem::take(&mut outbox) {
+                            match self.send(send.clone(), id.clone()).await {
+                                Ok(evs) => { if let Ok(o) = out.as_mut() { o.extend(evs) } }
+                                Err(Error::Network(_)) => still.push((id, send)),
+                                Err(e) => tracing::warn!("queued message dropped: {e}"),
+                            }
+                        }
+                        outbox = still;
+                        out
                     } else {
                         connected_before |= up;
                         Ok(vec![])
@@ -1083,6 +1135,15 @@ impl Live {
             }
         }
     }
+}
+
+fn client_id() -> String {
+    let mut b = [0u8; 12];
+    getrandom::fill(&mut b).expect("OS random number generator");
+    format!(
+        "outpost-{}",
+        b.iter().map(|x| format!("{x:02x}")).collect::<String>()
+    )
 }
 
 fn toggle_reaction(m: &mut Message, emoji: &str, add: bool) {

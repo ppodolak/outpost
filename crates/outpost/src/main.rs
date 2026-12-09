@@ -40,6 +40,11 @@ enum Cmd {
     },
     /// Unread conversations across chat and desk.
     Unread,
+    /// Show your availability, or `status set online|away|dnd|invisible`.
+    Status {
+        #[command(subcommand)]
+        cmd: Option<StatusCmd>,
+    },
     /// Search messages (Team Chat by default).
     Search {
         query: String,
@@ -74,6 +79,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: DebugCmd,
     },
+}
+
+#[derive(Subcommand)]
+enum StatusCmd {
+    /// Change your availability.
+    Set { state: String },
 }
 
 #[derive(Subcommand)]
@@ -135,6 +146,10 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Chat { cmd } => cli::chat(cmd, demo, profile, json).await,
         Cmd::Desk { cmd } => cli::desk(cmd, demo, profile, json).await,
         Cmd::Unread => cli::unread(demo, profile, json).await,
+        Cmd::Status { cmd } => {
+            let set = cmd.map(|StatusCmd::Set { state }| state);
+            cli::status(set, demo, profile, json).await
+        }
         Cmd::Search { query, desk } => cli::search(query, desk, demo, profile, json).await,
         Cmd::Login {
             device,

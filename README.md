@@ -21,7 +21,7 @@ and your messages, reactions and ticket actions apply locally.
 | `1` `2` `3` | Activity, Chat, Desk |
 | `j` `k`, `h` `l`, `tab` | move, switch panes |
 | `enter` | open a channel, a thread, or jump from Activity |
-| `i`, then `enter` | write and send; `alt-enter` for a new line |
+| `i`, then `enter` | write and send; `alt-enter` new line, `tab` completes `@person` `#channel` `:emoji:`, `ctrl-e` opens `$EDITOR` |
 | `r` | reply in thread |
 | `+` | react |
 | `e`, `dd`, `p` | edit / delete (asks) / pin your message; `Up` in an empty composer edits your last one |
@@ -51,6 +51,7 @@ outpost chat edit '#backend' <message-id> "new text"
 outpost chat delete '#backend' <message-id> [--yes]
 outpost chat pin '#backend' <message-id> [--remove]
 outpost unread
+outpost status [set online|away|dnd|invisible]
 outpost desk list [--status open|snoozed|closed|all]
 outpost desk read <id>
 outpost desk set <id> --status closed --assign me
