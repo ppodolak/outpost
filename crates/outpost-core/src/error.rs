@@ -6,8 +6,8 @@ pub enum Error {
     #[error("{0}")]
     NotSignedIn(String),
     #[error(
-        "the OIDC client secret was rejected (invalid_client); set the current secret \
-         (OUTPOST_CLIENT_SECRET, client_secret_command, or `outpost login --reset-secret`)"
+        "the OIDC client was rejected (invalid_client): check client_id; a confidential client \
+         also needs its secret (OUTPOST_CLIENT_SECRET, client_secret_command, or `outpost login --secret`)"
     )]
     InvalidClient,
     #[error("network error: {0}")]

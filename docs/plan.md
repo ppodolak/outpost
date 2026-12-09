@@ -13,7 +13,7 @@ non-production Inbox environment.
 | # | Prerequisite | Needed by | ADR |
 |---|---|---|---|
 | P1 | Native client in the dev environment allows loopback redirect regex, device-code flow and refresh tokens | M1 | 0004 |
-| P2 | Client id + secret handed to developers | M1 | 0004 |
+| P2 | Client id of the `inbox-mobile` provider (public; no secret, ADR-0017) | M1 | 0004, 0017 |
 | P3 | Same settings on staging, then prod | M5 (beta), M7 (release) | 0004 |
 | P4 | GraphQL introspection available to signed-in users | M0 | 0003 |
 

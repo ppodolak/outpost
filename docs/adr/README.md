@@ -22,3 +22,4 @@ ADR that supersedes the old one; accepted ADRs are not rewritten.
 | [0014](0014-ui-direction.md) | UI direction — grouped messages, Activity view, palette, which-key, demo mode | accepted |
 | [0015](0015-media-emoji-images-gifs-attachments.md) | Media in the terminal — emoji, images, GIFs and attachments | accepted |
 | [0016](0016-schema-source-repo-file-or-introspection.md) | Schema source — Inbox's committed SDL file or live introspection | accepted |
+| [0017](0017-native-client-is-public.md) | The native client is public; the client secret is optional | accepted |

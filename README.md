@@ -73,9 +73,10 @@ outpost whoami
 outpost                  # full-screen client for the signed-in profile
 ```
 
-A profile needs `api_url`, `auth_issuer` and `client_id`; the client secret
-comes from `OUTPOST_CLIENT_SECRET`, `client_secret_command` or the keyring,
-never from the config file.
+A profile needs `api_url`, `auth_issuer` and `client_id`. Inbox's mobile
+client is public, so no secret is needed (ADR-0017); for a confidential client
+use `outpost login --secret`, `OUTPOST_CLIENT_SECRET` or
+`client_secret_command`, never the config file.
 
 ## Configuration
 

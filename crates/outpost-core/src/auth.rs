@@ -3,7 +3,7 @@
 //! Every endpoint comes from OIDC discovery.
 
 use std::collections::HashMap;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
@@ -60,7 +60,8 @@ pub struct Oidc {
     profile: String,
     disc: Discovery,
     client_id: String,
-    client_secret: String,
+    /// `None` for a public client (PKCE only), as Inbox's mobile client is set up.
+    client_secret: Option<String>,
 }
 
 /// HTTPS everywhere except a local development issuer.
@@ -164,7 +165,10 @@ pub fn can_open_browser() -> bool {
     true
 }
 
-pub fn open_browser(url: &str) -> bool {
+/// Starts the browser without waiting for it: a `$BROWSER` such as `lynx`
+/// or `w3m` only exits after loading the callback we are about to serve.
+/// `false` when the launcher is missing or fails within two seconds.
+pub async fn open_browser(url: &str) -> bool {
     let opener = std::env::var("BROWSER").unwrap_or_else(|_| {
         if cfg!(target_os = "macos") {
             "open"
@@ -173,20 +177,27 @@ pub fn open_browser(url: &str) -> bool {
         }
         .to_owned()
     });
-    Command::new(opener)
+    let child = tokio::process::Command::new(opener)
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
+        .kill_on_drop(false)
+        .spawn();
+    let Ok(mut child) = child else { return false };
+    match tokio::time::timeout(Duration::from_secs(2), child.wait()).await {
+        Ok(Ok(status)) => status.success(),
+        Ok(Err(_)) => false,
+        // Still running: a terminal browser showing the page.
+        Err(_) => true,
+    }
 }
 
 impl Oidc {
     pub async fn discover(
         http: reqwest::Client,
         resolved: &Resolved,
-        client_secret: String,
+        client_secret: Option<String>,
     ) -> Result<Self> {
         let issuer = resolved.profile.auth_issuer.trim_end_matches('/');
         ensure_secure(issuer)?;
@@ -208,12 +219,18 @@ impl Oidc {
         })
     }
 
+    /// client_id, plus client_secret for a confidential client.
+    fn client_auth(&self) -> Vec<(&str, &str)> {
+        let mut v = vec![("client_id", self.client_id.as_str())];
+        if let Some(secret) = &self.client_secret {
+            v.push(("client_secret", secret.as_str()));
+        }
+        v
+    }
+
     /// Ok(Err(_)) is an OAuth error answer; Err(_) is a transport failure.
     async fn token_request(&self, form: &[(&str, &str)]) -> Result<Result<Tokens, OAuthError>> {
-        let mut body = vec![
-            ("client_id", self.client_id.as_str()),
-            ("client_secret", self.client_secret.as_str()),
-        ];
+        let mut body = self.client_auth();
         body.extend_from_slice(form);
         let resp = self
             .http
@@ -267,7 +284,7 @@ impl Oidc {
             .append_pair("code_challenge", &pkce_challenge(&verifier))
             .append_pair("code_challenge_method", "S256");
 
-        if !open_browser(url.as_str()) {
+        if !open_browser(url.as_str()).await {
             return Ok(None);
         }
         eprintln!("Waiting for sign-in in the browser. If nothing opened, visit:\n  {url}");
@@ -295,11 +312,7 @@ impl Oidc {
         let resp = self
             .http
             .post(endpoint)
-            .form(&[
-                ("client_id", self.client_id.as_str()),
-                ("client_secret", self.client_secret.as_str()),
-                ("scope", SCOPES),
-            ])
+            .form(&[self.client_auth(), vec![("scope", SCOPES)]].concat())
             .send()
             .await?;
         if !resp.status().is_success() {
@@ -365,11 +378,13 @@ impl Oidc {
             return;
         };
         let form = [
-            ("client_id", self.client_id.as_str()),
-            ("client_secret", self.client_secret.as_str()),
-            ("token", refresh_token),
-            ("token_type_hint", "refresh_token"),
-        ];
+            self.client_auth(),
+            vec![
+                ("token", refresh_token),
+                ("token_type_hint", "refresh_token"),
+            ],
+        ]
+        .concat();
         if let Err(e) = self.http.post(endpoint).form(&form).send().await {
             tracing::debug!("token revocation failed: {e}");
         }
@@ -462,7 +477,7 @@ pub async fn access_token(
     let refresh_token = tokens
         .refresh_token
         .ok_or_else(|| Error::not_signed_in(name))?;
-    let secret = client_secret(resolved).await?.ok_or(Error::InvalidClient)?;
+    let secret = client_secret(resolved).await?;
     let oidc = Oidc::discover(http.clone(), resolved, secret).await?;
     match oidc.refresh(&refresh_token).await {
         Ok(fresh) => {

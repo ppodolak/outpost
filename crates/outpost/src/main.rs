@@ -57,8 +57,9 @@ enum Cmd {
         /// Use the device-code flow (for SSH and headless machines).
         #[arg(long)]
         device: bool,
-        /// Ask for the client secret again and replace the stored one.
-        #[arg(long)]
+        /// Ask for a client secret and store it (confidential clients only;
+        /// Inbox's mobile client is public and needs none).
+        #[arg(long = "secret")]
         reset_secret: bool,
     },
     /// Sign out and delete stored tokens.
@@ -187,7 +188,7 @@ async fn run(cli: Cli) -> Result<()> {
             } else if r.profile.client_secret_command.is_some() {
                 "client_secret_command"
             } else {
-                "keyring"
+                "keyring, if stored (none: public client)"
             };
             println!("client secret from {source}");
             Ok(())
@@ -208,13 +209,13 @@ async fn run(cli: Cli) -> Result<()> {
 }
 
 async fn login(r: &Resolved, device: bool, reset_secret: bool) -> Result<()> {
-    let secret = match auth::client_secret(r).await? {
-        Some(s) if !reset_secret => s,
-        _ => {
-            let s = prompt_secret(&r.name)?;
-            creds::save(creds::secret_account(&r.name), s.clone()).await?;
-            s
-        }
+    // Public clients (Inbox's mobile client) need no secret; `--secret` stores one for a confidential client.
+    let secret = if reset_secret {
+        let s = prompt_secret(&r.name)?;
+        creds::save(creds::secret_account(&r.name), s.clone()).await?;
+        Some(s)
+    } else {
+        auth::client_secret(r).await?
     };
     let oidc = auth::Oidc::discover(outpost_core::http_client(), r, secret).await?;
     let browser = !device && auth::can_open_browser();
@@ -244,7 +245,7 @@ async fn logout(r: &Resolved, forget_secret: bool) -> Result<()> {
     // Revocation is best effort; unreadable tokens must not block logout.
     if let Ok(Some(tokens)) = creds::load_tokens(&r.name).await
         && let Some(refresh) = tokens.refresh_token
-        && let Ok(Some(secret)) = auth::client_secret(r).await
+        && let Ok(secret) = auth::client_secret(r).await
         && let Ok(oidc) = auth::Oidc::discover(outpost_core::http_client(), r, secret).await
     {
         oidc.revoke(&refresh).await;
