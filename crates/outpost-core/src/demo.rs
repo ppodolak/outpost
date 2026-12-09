@@ -143,12 +143,14 @@ pub fn snapshot(now: i64) -> Snapshot {
             name: "reconnects-before-after.png".into(),
             size: 245_000,
             mime: "image/png".into(),
+            url: None,
         },
         Attachment {
             id: "a2".into(),
             name: "grafana-export.csv".into(),
             size: 18_400,
             mime: "text/csv".into(),
+            url: None,
         },
     ];
     let mut r1 = msg("b4r1", "backend", "piotr", now - 40 * min, "which doc?");
@@ -248,6 +250,7 @@ pub fn snapshot(now: i64) -> Snapshot {
             name: "party.gif".into(),
             size: 52_000,
             mime: "image/gif".into(),
+            url: None,
         }];
     }
 
@@ -458,6 +461,7 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
                         id: format!("file:{}", path.display()),
                         size: std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
                         mime: mime_for(&name).into(),
+                        url: None,
                         name,
                     }
                 })
@@ -513,7 +517,9 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
                 presence,
             }]
         }
-        Command::MarkRead { .. } => vec![],
+        Command::MarkRead { .. } | Command::LoadChannel { .. } | Command::LoadTicket { .. } => {
+            vec![]
+        }
     }
 }
 

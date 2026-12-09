@@ -21,3 +21,4 @@ ADR that supersedes the old one; accepted ADRs are not rewritten.
 | [0013](0013-post-mvp-extensions.md) | Post-MVP extensions — direction for eight selected features | accepted |
 | [0014](0014-ui-direction.md) | UI direction — grouped messages, Activity view, palette, which-key, demo mode | accepted |
 | [0015](0015-media-emoji-images-gifs-attachments.md) | Media in the terminal — emoji, images, GIFs and attachments | accepted |
+| [0016](0016-schema-source-repo-file-or-introspection.md) | Schema source — Inbox's committed SDL file or live introspection | accepted |

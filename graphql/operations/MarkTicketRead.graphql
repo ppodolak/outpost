@@ -1,0 +1,7 @@
+mutation MarkTicketRead($conversationId: String!) {
+  editConversation(conversationId: $conversationId, setAsReadForCurrentUser: true) {
+    __typename
+    ... on EditConversation { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

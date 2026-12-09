@@ -1,0 +1,1107 @@
+//! Live backend (ADR-0003): loads the workspace over GraphQL, turns UI
+//! commands into mutations and Socket.IO events into `model::Event`s. Speaks
+//! the same `Command` / `Event` types as the demo backend.
+//!
+//! Responses are read as JSON: the generated types in `ops` check every
+//! operation against the schema at build time; reading `Value` keeps the
+//! mapping tolerant of fields the server leaves out.
+
+use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
+
+use serde_json::Value;
+use tokio::sync::mpsc;
+
+use crate::graphql::Api;
+use crate::model::*;
+use crate::{Error, Result, ops, socket};
+
+const PAGE: i64 = 50;
+
+// ---- JSON helpers -----------------------------------------------------------
+
+fn s(v: &Value) -> String {
+    v.as_str().map(str::to_owned).unwrap_or_default()
+}
+
+fn opt(v: &Value) -> Option<String> {
+    v.as_str().filter(|x| !x.is_empty()).map(str::to_owned)
+}
+
+/// Seconds from what the API sends: epoch milliseconds (number or string),
+/// epoch seconds, or an ISO-8601 timestamp.
+pub fn ts(v: &Value) -> i64 {
+    let n = v
+        .as_i64()
+        .or_else(|| v.as_str().and_then(|x| x.parse::<i64>().ok()));
+    if let Some(n) = n {
+        return if n > 100_000_000_000 { n / 1000 } else { n };
+    }
+    v.as_str()
+        .and_then(|x| x.parse::<jiff::Timestamp>().ok())
+        .map(|t| t.as_second())
+        .unwrap_or(0)
+}
+
+/// The success branch of an `XxxErrorUnion` field, or its error.
+fn ok<'a>(data: &'a Value, field: &str) -> Result<&'a Value> {
+    let v = &data[field];
+    if v["__typename"] == "Error" {
+        let code = v["errorCode"].as_str().unwrap_or("ERROR");
+        let msg = v["errorMessage"].as_str().unwrap_or("");
+        return Err(match code {
+            c if c.ends_with("NOT_FOUND") => Error::Server(format!("not found ({c}): {msg}")),
+            c if c.contains("NOT_ALLOWED") || c.contains("FORBIDDEN") => {
+                Error::Server(format!("not allowed ({c}): {msg}"))
+            }
+            c => Error::Server(format!("{c}: {msg}")),
+        });
+    }
+    if v.is_null() {
+        return Err(Error::Server(format!("empty `{field}` in response")));
+    }
+    Ok(v)
+}
+
+fn mutation_ok(data: &Value, field: &str) -> Result<()> {
+    let v = ok(data, field)?;
+    if v["success"] == false {
+        let detail = v["errors"]
+            .as_array()
+            .and_then(|e| e.first())
+            .map(|e| s(&e["errorMessage"]))
+            .unwrap_or_default();
+        return Err(Error::Server(format!("{field} failed {detail}")));
+    }
+    Ok(())
+}
+
+// ---- Mapping ------------------------------------------------------------------
+
+pub fn attachment(a: &Value) -> Attachment {
+    Attachment {
+        id: s(&a["_id"]),
+        name: s(&a["name"]),
+        size: a["size"].as_u64().unwrap_or(0),
+        mime: opt(&a["mime"]).unwrap_or_else(|| mime_for(&s(&a["name"])).into()),
+        url: opt(&a["downloadUrl"]),
+    }
+}
+
+/// Owners arrive as objects (`{_id}`) from GraphQL and as plain ids from sockets.
+pub fn reactions(list: &Value, me: &str) -> Vec<Reaction> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| {
+            let emoji = opt(&r["emoji"]).or_else(|| opt(&r["code"]))?;
+            let owners: Vec<String> = r["owners"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|o| opt(&o["_id"]).or_else(|| opt(o)).unwrap_or_default())
+                .collect();
+            Some(Reaction {
+                emoji,
+                count: owners.len().max(1) as u32,
+                mine: owners.iter().any(|o| o == me),
+            })
+        })
+        .collect()
+}
+
+/// GraphQL `Message` → model. `channel_id` is the conversation it belongs to.
+pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
+    let text = opt(&m["content"])
+        .or_else(|| opt(&m["html"]).map(|h| strip_tags(&h)))
+        .unwrap_or_default();
+    Message {
+        id: s(&m["_id"]),
+        channel_id: channel_id.to_owned(),
+        author_id: s(&m["userId"]),
+        at: ts(&m["createdAt"]),
+        text,
+        reactions: reactions(&m["reactions"], me),
+        attachments: m["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(attachment)
+            .collect(),
+        reply_count: m["threadMeta"]["replyCount"].as_u64().unwrap_or(0) as u32,
+        thread_root: opt(&m["threadId"]).filter(|t| t != &s(&m["_id"])),
+        edited: m["status"] == "Edited",
+    }
+}
+
+/// HTML bodies (AI replies, email) as text until the renderer converts HTML.
+// ponytail: tag stripper, not an HTML-to-text converter; html2text when email bodies need structure (ADR-0009).
+fn strip_tags(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in html.replace("<br>", "\n").replace("</p>", "\n").chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .replace("&#39;", "'")
+        .replace("&quot;", "\"")
+}
+
+pub fn ticket_status(stored: &str) -> TicketStatus {
+    match stored {
+        "Snoozed" => TicketStatus::Snoozed,
+        "Inactive" | "Done" | "Archived" => TicketStatus::Closed,
+        _ => TicketStatus::Open,
+    }
+}
+
+pub fn ticket(c: &Value) -> Ticket {
+    let subject = opt(&c["title"])
+        .or_else(|| opt(&c["name"]))
+        .unwrap_or_else(|| "(no subject)".into());
+    Ticket {
+        id: s(&c["_id"]),
+        inbox: opt(&c["channel"]["inboxEmailAddress"])
+            .or_else(|| opt(&c["channel"]["name"]))
+            .unwrap_or_default(),
+        customer: opt(&c["name"]).unwrap_or_default(),
+        subject,
+        status: ticket_status(c["status"].as_str().unwrap_or("")),
+        waiting_since: [&c["waitingSince"], &c["lastMessageAt"]]
+            .into_iter()
+            .map(ts)
+            .find(|t| *t > 0)
+            .unwrap_or(0),
+        assignee: opt(&c["assignee"]["_id"]),
+        tags: vec![],
+        unread: c["myReadState"]["unread"] == true || c["unreadCount"].as_u64().unwrap_or(0) > 0,
+        messages: vec![],
+    }
+}
+
+pub fn ticket_message(m: &Value) -> TicketMessage {
+    let note = m["type"] == "Note";
+    TicketMessage {
+        from: opt(&m["userName"])
+            .or_else(|| opt(&m["emailDetails"]["from"]))
+            .or_else(|| opt(&m["userEmail"]))
+            .unwrap_or_default(),
+        at: ts(&m["createdAt"]),
+        body: opt(&m["content"])
+            .or_else(|| opt(&m["html"]).map(|h| strip_tags(&h)))
+            .unwrap_or_default(),
+        note,
+    }
+}
+
+fn chat_channel(
+    c: &Value,
+    kind: ChannelKind,
+    users: &BTreeMap<Id, User>,
+    me: &str,
+    unread: &HashMap<String, u32>,
+) -> Channel {
+    let id = s(&c["_id"]);
+    let name = match kind {
+        // DMs are named after the other person.
+        ChannelKind::Direct => c["users"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .find(|u| *u != me)
+            .and_then(|u| users.get(u))
+            .map(|u| u.name.clone())
+            .or_else(|| opt(&c["name"]))
+            .unwrap_or_else(|| "direct message".into()),
+        ChannelKind::Channel => opt(&c["name"]).unwrap_or_else(|| id.clone()),
+    };
+    let unread = unread
+        .get(&id)
+        .copied()
+        .unwrap_or_else(|| c["unreadCount"].as_u64().unwrap_or(0) as u32);
+    Channel {
+        id,
+        name,
+        kind,
+        unread,
+        mentions: if kind == ChannelKind::Direct {
+            unread
+        } else {
+            0
+        },
+    }
+}
+
+// ---- Socket events ------------------------------------------------------------
+
+/// What a socket event asks the live backend to do.
+#[derive(Debug)]
+pub enum Decoded {
+    Event(Event),
+    /// A thread reply arrived; its content is not in the event.
+    RefetchThread {
+        channel_id: Id,
+        root_id: Id,
+    },
+    /// A help desk conversation changed status, assignee or messages.
+    RefreshTicket(Id),
+    RefreshChannels,
+}
+
+fn presence(status: &str) -> Presence {
+    match status {
+        "online" => Presence::Online,
+        "away" => Presence::Away,
+        "dnd" => Presence::Dnd,
+        _ => Presence::Offline,
+    }
+}
+
+/// Socket.IO event → backend actions. Unknown events are ignored; events
+/// that do not decode as expected are logged and dropped.
+pub fn decode(
+    name: &str,
+    args: &[Value],
+    me: &str,
+    is_ticket: impl Fn(&str) -> bool,
+) -> Vec<Decoded> {
+    let arg = |i: usize| args.get(i).unwrap_or(&Value::Null);
+    match name {
+        "ConversationUpdated" => {
+            let conv = s(arg(0));
+            let msg = arg(1);
+            let action = arg(2).as_str().unwrap_or("");
+            if is_ticket(&conv) {
+                return vec![Decoded::RefreshTicket(conv)];
+            }
+            match action {
+                "CreateMessage" | "MessageEdited" => {
+                    if let Some(root) =
+                        opt(&msg["threadId"]).filter(|_| msg["sendToChannel"] != true)
+                    {
+                        return vec![Decoded::RefetchThread {
+                            channel_id: conv,
+                            root_id: root,
+                        }];
+                    }
+                    let m = Message {
+                        id: s(&msg["id"]),
+                        channel_id: conv,
+                        author_id: s(&msg["from"]),
+                        at: ts(&msg["createdAt"]),
+                        text: opt(&msg["content"])
+                            .or_else(|| opt(&msg["html"]).map(|h| strip_tags(&h)))
+                            .unwrap_or_default(),
+                        reactions: reactions(&msg["reactions"], me),
+                        attachments: msg["attachments"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(attachment)
+                            .collect(),
+                        reply_count: msg["threadReplyCount"].as_u64().unwrap_or(0) as u32,
+                        thread_root: None,
+                        edited: action == "MessageEdited",
+                    };
+                    if m.id.is_empty() {
+                        return vec![];
+                    }
+                    let ev = if action == "CreateMessage" {
+                        Event::MessageCreated(m)
+                    } else {
+                        Event::MessageUpdated(m)
+                    };
+                    vec![Decoded::Event(ev)]
+                }
+                "MessageDeleted" => vec![Decoded::Event(Event::MessageDeleted {
+                    channel_id: conv,
+                    message_id: s(&msg["id"]),
+                })],
+                "ConversationCreated" | "ConversationDeleted" | "ConversationAdminsChanged" => {
+                    vec![Decoded::RefreshChannels]
+                }
+                _ => vec![],
+            }
+        }
+        "TypingStatusUpdated" => {
+            let p = arg(0);
+            let channel_id = s(&p["conversationId"]);
+            p["typingUsers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|u| opt(&u["id"]))
+                .filter(|u| u != me)
+                .map(|user_id| {
+                    Decoded::Event(Event::Typing {
+                        channel_id: channel_id.clone(),
+                        user_id,
+                    })
+                })
+                .collect()
+        }
+        "PresenceChanged" => {
+            let p = arg(0);
+            vec![Decoded::Event(Event::PresenceChanged {
+                user_id: s(&p["userId"]),
+                presence: presence(p["status"].as_str().unwrap_or("")),
+            })]
+        }
+        "PresenceSnapshot" => arg(0)
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| {
+                Decoded::Event(Event::PresenceChanged {
+                    user_id: s(&p["userId"]),
+                    presence: presence(p["status"].as_str().unwrap_or("")),
+                })
+            })
+            .collect(),
+        "ChannelCreated" | "ChannelDeleted" => vec![Decoded::RefreshChannels],
+        _ => vec![],
+    }
+}
+
+// ---- Backend ------------------------------------------------------------------
+
+pub struct Live {
+    api: Api,
+    me: Id,
+    chat_root: String,
+    state: Snapshot,
+    /// Stored help desk status per ticket; status changes need the previous one.
+    stored_status: HashMap<Id, String>,
+}
+
+impl Live {
+    /// Signs in with the profile's session and loads the workspace.
+    pub async fn connect(api: Api) -> Result<(Self, Snapshot)> {
+        let data = api.run::<ops::Me>(ops::me::Variables {}).await?;
+        let profile = ok(&data, "profile")?;
+        let me = s(&profile["_id"]);
+        let chat_root = s(&profile["defaultChatChannelId"]);
+        let mut live = Self {
+            api,
+            me,
+            chat_root,
+            state: Snapshot::default(),
+            stored_status: HashMap::new(),
+        };
+        let snap = live.load().await?;
+        Ok((live, snap))
+    }
+
+    async fn load(&mut self) -> Result<Snapshot> {
+        let me = self.me.clone();
+        let users_data = self
+            .api
+            .run::<ops::Users>(ops::users::Variables {
+                limit: Some(500),
+                offset: Some(0),
+            })
+            .await?;
+        let mut users: BTreeMap<Id, User> = ok(&users_data, "users")?["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|u| {
+                let id = s(&u["_id"]);
+                let name = opt(&u["displayName"])
+                    .or_else(|| opt(&u["username"]))
+                    .unwrap_or_else(|| id.clone());
+                (
+                    id.clone(),
+                    User {
+                        id,
+                        name,
+                        presence: Presence::Offline,
+                    },
+                )
+            })
+            .collect();
+        if let Some(u) = users.get_mut(&me) {
+            u.presence = Presence::Online;
+        }
+
+        let unread_data = self
+            .api
+            .run::<ops::ChatUnread>(ops::chat_unread::Variables {})
+            .await?;
+        let unread: HashMap<String, u32> = ok(&unread_data, "chatUnread")
+            .map(|u| {
+                u["perConversation"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|p| {
+                        (
+                            s(&p["conversationId"]),
+                            p["unread"].as_u64().unwrap_or(0) as u32,
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        let channels = self.channels(&users, &unread).await?;
+
+        let desk = self
+            .api
+            .run::<ops::HelpdeskConversations>(ops::helpdesk_conversations::Variables {
+                status: None,
+                limit: PAGE,
+                next_cursor: None,
+                channel: None,
+            })
+            .await?;
+        let mut tickets = Vec::new();
+        for c in ok(&desk, "conversationListEmail")?["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            self.stored_status.insert(s(&c["_id"]), s(&c["status"]));
+            tickets.push(ticket(c));
+        }
+
+        // ponytail: Activity starts empty live and fills from socket events; add a mentions query when the API has one.
+        self.state = Snapshot {
+            me,
+            users,
+            channels,
+            messages: BTreeMap::new(),
+            tickets,
+            activity: vec![],
+        };
+        Ok(self.state.clone())
+    }
+
+    async fn channels(
+        &self,
+        users: &BTreeMap<Id, User>,
+        unread: &HashMap<String, u32>,
+    ) -> Result<Vec<Channel>> {
+        let data = self
+            .api
+            .run::<ops::ChatConversations>(ops::chat_conversations::Variables {
+                channel_id: self.chat_root.clone(),
+            })
+            .await?;
+        let list = ok(&data, "conversations")?;
+        let mut out = Vec::new();
+        for (key, kind) in [
+            ("conversationsChannels", ChannelKind::Channel),
+            ("conversationsDirect", ChannelKind::Direct),
+        ] {
+            out.extend(
+                list[key]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|c| chat_channel(c, kind, users, &self.me, unread)),
+            );
+        }
+        Ok(out)
+    }
+
+    async fn history(
+        &self,
+        conversation_id: &str,
+        thread_id: Option<String>,
+    ) -> Result<Vec<Value>> {
+        let data = self
+            .api
+            .run::<ops::Messages>(ops::messages::Variables {
+                conversation_id: conversation_id.to_owned(),
+                thread_id,
+                limit: PAGE,
+                previous_cursor: None,
+                next_cursor: None,
+                referenced_msg: None,
+            })
+            .await?;
+        Ok(ok(&data, "messages")?["items"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    async fn refresh_ticket(&mut self, id: &str) -> Result<Vec<Event>> {
+        // ponytail: refetches the first page of the queue to find one ticket; add a single-conversation query when the queue outgrows a page.
+        let desk = self
+            .api
+            .run::<ops::HelpdeskConversations>(ops::helpdesk_conversations::Variables {
+                status: None,
+                limit: PAGE,
+                next_cursor: None,
+                channel: None,
+            })
+            .await?;
+        let found = ok(&desk, "conversationListEmail")?["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["_id"] == id)
+            .cloned();
+        let Some(c) = found else { return Ok(vec![]) };
+        self.stored_status.insert(id.to_owned(), s(&c["status"]));
+        let mut t = ticket(&c);
+        t.messages = self
+            .history(id, None)
+            .await?
+            .iter()
+            .map(ticket_message)
+            .collect();
+        upsert_ticket(&mut self.state, t.clone());
+        Ok(vec![Event::TicketUpdated(t)])
+    }
+
+    async fn handle(&mut self, cmd: Command) -> Result<Vec<Event>> {
+        match cmd {
+            Command::LoadChannel { channel_id } => {
+                let mut messages: Vec<Message> = self
+                    .history(&channel_id, None)
+                    .await?
+                    .iter()
+                    .map(|m| message(m, &channel_id, &self.me))
+                    .collect();
+                messages.sort_by_key(|m| m.at);
+                self.state
+                    .messages
+                    .insert(channel_id.clone(), messages.clone());
+                Ok(vec![Event::MessagesLoaded {
+                    channel_id,
+                    messages,
+                }])
+            }
+            Command::LoadTicket { ticket_id } => {
+                let msgs: Vec<TicketMessage> = self
+                    .history(&ticket_id, None)
+                    .await?
+                    .iter()
+                    .map(ticket_message)
+                    .collect();
+                let Some(t) = self.state.tickets.iter_mut().find(|t| t.id == ticket_id) else {
+                    return Ok(vec![]);
+                };
+                t.messages = msgs;
+                Ok(vec![Event::TicketUpdated(t.clone())])
+            }
+            Command::Send {
+                channel_id,
+                text,
+                thread_root,
+                files,
+            } => {
+                use ops::create_message::{MessageStatus, MessageType, Variables};
+                let vars = Variables {
+                    conversation_id: channel_id.clone(),
+                    type_: MessageType::Chat,
+                    status: MessageStatus::Sent,
+                    content: Some(text),
+                    html: None,
+                    mentions: None,
+                    thread_id: thread_root.clone(),
+                    send_to_channel: None,
+                    attachments: None,
+                    email_details: None,
+                    sender_socket_id: None,
+                    client_message_id: None,
+                };
+                let data = self
+                    .api
+                    .run_with_files::<ops::CreateMessage>(vars, &files)
+                    .await?;
+                mutation_ok(&data, "createMessage")?;
+                // Our own sockets are excluded from the broadcast: apply the result here.
+                let mut m = message(&data["createMessage"]["message"], &channel_id, &self.me);
+                m.author_id = self.me.clone();
+                m.thread_root = thread_root.clone();
+                let mut out = vec![Event::MessageCreated(m.clone())];
+                let list = self.state.messages.entry(channel_id).or_default();
+                if let Some(root) = thread_root.and_then(|r| list.iter_mut().find(|x| x.id == r)) {
+                    root.reply_count += 1;
+                    out.push(Event::MessageUpdated(root.clone()));
+                }
+                list.push(m);
+                Ok(out)
+            }
+            Command::React {
+                channel_id,
+                message_id,
+                emoji,
+            } => {
+                let mine = self
+                    .find(&channel_id, &message_id)
+                    .is_some_and(|m| m.reactions.iter().any(|r| r.emoji == emoji && r.mine));
+                let data = if mine {
+                    self.api
+                        .run::<ops::DeleteReaction>(ops::delete_reaction::Variables {
+                            message_id: message_id.clone(),
+                            emoji: Some(emoji.clone()),
+                            code: None,
+                        })
+                        .await?
+                } else {
+                    self.api
+                        .run::<ops::AddReaction>(ops::add_reaction::Variables {
+                            message_id: message_id.clone(),
+                            emoji: Some(emoji.clone()),
+                            code: None,
+                        })
+                        .await?
+                };
+                mutation_ok(
+                    &data,
+                    if mine {
+                        "deleteReaction"
+                    } else {
+                        "addReaction"
+                    },
+                )?;
+                let Some(m) = self.find_mut(&channel_id, &message_id) else {
+                    return Ok(vec![]);
+                };
+                toggle_reaction(m, &emoji, !mine);
+                Ok(vec![Event::MessageUpdated(m.clone())])
+            }
+            Command::MarkRead { channel_id } => {
+                let last = self
+                    .state
+                    .messages
+                    .get(&channel_id)
+                    .and_then(|l| l.iter().rev().find(|m| m.thread_root.is_none()))
+                    .map(|m| m.id.clone());
+                if let Some(last) = last {
+                    let data = self
+                        .api
+                        .run::<ops::MarkConversationRead>(ops::mark_conversation_read::Variables {
+                            conversation_id: channel_id,
+                            last_seen_msg: last,
+                        })
+                        .await?;
+                    mutation_ok(&data, "editConversationSubscription")?;
+                }
+                Ok(vec![])
+            }
+            Command::SetTicketStatus { ticket_id, status } => {
+                use ops::edit_conversation_status::{ConversationStatus as S, Variables};
+                let stored = |x: &str| match x {
+                    "Unread" => S::Unread,
+                    "Read" => S::Read,
+                    "Inactive" => S::Inactive,
+                    "Snoozed" => S::Snoozed,
+                    "Done" => S::Done,
+                    "Archived" => S::Archived,
+                    _ => S::Active,
+                };
+                let prev = stored(
+                    self.stored_status
+                        .get(&ticket_id)
+                        .map(String::as_str)
+                        .unwrap_or("Active"),
+                );
+                let (next, snooze) = match status {
+                    TicketStatus::Open => (S::Active, None),
+                    TicketStatus::Closed => (S::Inactive, None),
+                    // ponytail: fixed 4 h snooze; a duration prompt comes with the Desk composer work (M4).
+                    TicketStatus::Snoozed => (
+                        S::Snoozed,
+                        Some(
+                            jiff::Timestamp::now()
+                                .checked_add(jiff::SignedDuration::from_hours(4))
+                                .map(|t| t.to_string())
+                                .unwrap_or_default(),
+                        ),
+                    ),
+                };
+                let data = self
+                    .api
+                    .run::<ops::EditConversationStatus>(Variables {
+                        conversation_id: ticket_id.clone(),
+                        status: next,
+                        prev_status: prev,
+                        snooze_timestamp: snooze,
+                        sender_socket_id: None,
+                    })
+                    .await?;
+                mutation_ok(&data, "editConversationStatus")?;
+                self.refresh_ticket(&ticket_id).await
+            }
+            Command::AssignTicket { ticket_id, user_id } => {
+                let data = self
+                    .api
+                    .run::<ops::AssignConversation>(ops::assign_conversation::Variables {
+                        conversation_id: ticket_id.clone(),
+                        user_id: Some(user_id),
+                    })
+                    .await?;
+                mutation_ok(&data, "assignUserToConversation")?;
+                self.refresh_ticket(&ticket_id).await
+            }
+            Command::SetPresence(p) => {
+                use ops::set_availability::{TeamChatAvailability as A, Variables};
+                let availability = match p {
+                    Presence::Away => Some(A::away),
+                    Presence::Dnd => Some(A::dnd),
+                    Presence::Offline => Some(A::invisible),
+                    Presence::Online => None,
+                };
+                let data = self
+                    .api
+                    .run::<ops::SetAvailability>(Variables {
+                        availability,
+                        until: None,
+                    })
+                    .await?;
+                ok(&data, "setTeamChatAvailability")?;
+                Ok(vec![Event::PresenceChanged {
+                    user_id: self.me.clone(),
+                    presence: p,
+                }])
+            }
+        }
+    }
+
+    fn find(&self, channel_id: &str, message_id: &str) -> Option<&Message> {
+        self.state
+            .messages
+            .get(channel_id)?
+            .iter()
+            .find(|m| m.id == message_id)
+    }
+
+    fn find_mut(&mut self, channel_id: &str, message_id: &str) -> Option<&mut Message> {
+        self.state
+            .messages
+            .get_mut(channel_id)?
+            .iter_mut()
+            .find(|m| m.id == message_id)
+    }
+
+    async fn on_socket(&mut self, d: Decoded) -> Result<Vec<Event>> {
+        match d {
+            Decoded::Event(e) => {
+                match &e {
+                    Event::MessageCreated(m) | Event::MessageUpdated(m) => {
+                        let list = self.state.messages.entry(m.channel_id.clone()).or_default();
+                        match list.iter_mut().find(|x| x.id == m.id) {
+                            Some(slot) => *slot = m.clone(),
+                            None => list.push(m.clone()),
+                        }
+                    }
+                    Event::MessageDeleted {
+                        channel_id,
+                        message_id,
+                    } => {
+                        if let Some(l) = self.state.messages.get_mut(channel_id) {
+                            l.retain(|m| &m.id != message_id);
+                        }
+                    }
+                    _ => {}
+                }
+                Ok(vec![e])
+            }
+            Decoded::RefetchThread {
+                channel_id,
+                root_id,
+            } => {
+                let replies: Vec<Message> = self
+                    .history(&channel_id, Some(root_id.clone()))
+                    .await?
+                    .iter()
+                    .map(|m| message(m, &channel_id, &self.me))
+                    .collect();
+                let list = self.state.messages.entry(channel_id).or_default();
+                let mut out = Vec::new();
+                for mut r in replies.into_iter().filter(|r| r.id != root_id) {
+                    r.thread_root = Some(root_id.clone());
+                    if !list.iter().any(|x| x.id == r.id) {
+                        list.push(r.clone());
+                        out.push(Event::MessageCreated(r));
+                    }
+                }
+                if let Some(root) = list.iter_mut().find(|x| x.id == root_id) {
+                    root.reply_count += out.len() as u32;
+                    out.push(Event::MessageUpdated(root.clone()));
+                }
+                Ok(out)
+            }
+            Decoded::RefreshTicket(id) => self.refresh_ticket(&id).await,
+            Decoded::RefreshChannels => {
+                let channels = self.channels(&self.state.users, &HashMap::new()).await?;
+                self.state.channels = channels.clone();
+                Ok(vec![Event::ChannelsUpdated(channels)])
+            }
+        }
+    }
+
+    /// Runs until the UI drops its command sender. Socket drops reconnect
+    /// with backoff and resync, since events missed while away are gone.
+    pub async fn run(
+        mut self,
+        mut commands: mpsc::Receiver<Command>,
+        events: mpsc::Sender<Event>,
+        errors: mpsc::Sender<String>,
+    ) {
+        let (sock_tx, mut sock_rx) = mpsc::unbounded_channel::<(String, Vec<Value>)>();
+        let (conn_tx, mut conn_rx) = mpsc::unbounded_channel::<bool>();
+        let api = self.api.clone();
+        tokio::spawn(async move {
+            let mut backoff = 1;
+            let mut force = false;
+            loop {
+                let token = match api.token(force).await {
+                    Ok(t) => t,
+                    Err(e) => {
+                        tracing::warn!("socket token: {e}");
+                        tokio::time::sleep(Duration::from_secs(backoff)).await;
+                        backoff = (backoff * 2).min(30);
+                        continue;
+                    }
+                };
+                let _ = conn_tx.send(true);
+                let tx = sock_tx.clone();
+                let result = socket::run(&api.resolved().profile.api_url, &token, |name, args| {
+                    let _ = tx.send((name.to_owned(), args.to_vec()));
+                })
+                .await;
+                let _ = conn_tx.send(false);
+                force = matches!(result, Err(Error::NotSignedIn(_)));
+                if sock_tx.is_closed() {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(backoff)).await;
+                backoff = (backoff * 2).min(30);
+            }
+        });
+
+        let mut connected_before = false;
+        loop {
+            let produced = tokio::select! {
+                cmd = commands.recv() => {
+                    let Some(cmd) = cmd else { return };
+                    self.handle(cmd).await
+                }
+                Some((name, args)) = sock_rx.recv() => {
+                    let tickets: Vec<Id> = self.state.tickets.iter().map(|t| t.id.clone()).collect();
+                    let mut out = Vec::new();
+                    for d in decode(&name, &args, &self.me, |id| tickets.iter().any(|t| t == id)) {
+                        match self.on_socket(d).await {
+                            Ok(evs) => out.extend(evs),
+                            Err(e) => tracing::warn!("socket {name}: {e}"),
+                        }
+                    }
+                    Ok(out)
+                }
+                Some(up) = conn_rx.recv() => {
+                    if up && connected_before {
+                        // Reconnected: whatever happened meanwhile is only in a fresh load.
+                        self.load().await.map(|s| vec![Event::Resynced(s)])
+                    } else {
+                        connected_before |= up;
+                        Ok(vec![])
+                    }
+                }
+            };
+            match produced {
+                Ok(evs) => {
+                    for e in evs {
+                        if events.send(e).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = errors.send(e.to_string()).await;
+                }
+            }
+        }
+    }
+}
+
+fn toggle_reaction(m: &mut Message, emoji: &str, add: bool) {
+    match m.reactions.iter().position(|r| r.emoji == emoji) {
+        Some(i) if add => {
+            m.reactions[i].count += 1;
+            m.reactions[i].mine = true;
+        }
+        Some(i) => {
+            m.reactions[i].count = m.reactions[i].count.saturating_sub(1);
+            m.reactions[i].mine = false;
+            if m.reactions[i].count == 0 {
+                m.reactions.remove(i);
+            }
+        }
+        None if add => m.reactions.push(Reaction {
+            emoji: emoji.into(),
+            count: 1,
+            mine: true,
+        }),
+        None => {}
+    }
+}
+
+fn upsert_ticket(state: &mut Snapshot, t: Ticket) {
+    match state.tickets.iter_mut().find(|x| x.id == t.id) {
+        Some(slot) => *slot = t,
+        None => state.tickets.push(t),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn timestamps_in_every_shape() {
+        assert_eq!(ts(&json!(1_765_272_000_000i64)), 1_765_272_000);
+        assert_eq!(ts(&json!("1765272000000")), 1_765_272_000);
+        assert_eq!(ts(&json!(1_765_272_000)), 1_765_272_000);
+        assert_eq!(ts(&json!("2025-12-09T09:20:00Z")), 1_765_272_000);
+        assert_eq!(ts(&json!(null)), 0);
+    }
+
+    #[test]
+    fn graphql_message_maps_to_model() {
+        let m = message(
+            &json!({
+                "_id": "m2", "userId": "u1", "content": "hi", "createdAt": "1765272000000", "status": "Edited",
+                "threadId": "m1", "threadMeta": {"replyCount": 0},
+                "reactions": [{"emoji": "👍", "owners": [{"_id": "me"}, {"_id": "u2"}]}],
+                "attachments": [{"_id": "a", "name": "x.png", "mime": "image/png", "size": 10, "downloadUrl": "/files/a"}]
+            }),
+            "c1",
+            "me",
+        );
+        assert_eq!(
+            (m.id.as_str(), m.channel_id.as_str(), m.at),
+            ("m2", "c1", 1_765_272_000)
+        );
+        assert_eq!(m.thread_root.as_deref(), Some("m1"));
+        assert!(m.edited);
+        assert_eq!((m.reactions[0].count, m.reactions[0].mine), (2, true));
+        assert_eq!(m.attachments[0].url.as_deref(), Some("/files/a"));
+        // A root message carries its own id as threadId: not a reply.
+        assert_eq!(
+            message(&json!({"_id": "r", "threadId": "r"}), "c", "me").thread_root,
+            None
+        );
+        assert_eq!(
+            message(&json!({"_id": "h", "html": "<p>a &amp; b</p>"}), "c", "me").text,
+            "a & b\n"
+        );
+    }
+
+    #[test]
+    fn ticket_status_simplification() {
+        assert_eq!(ticket_status("Unread"), TicketStatus::Open);
+        assert_eq!(ticket_status("Snoozed"), TicketStatus::Snoozed);
+        assert_eq!(ticket_status("Done"), TicketStatus::Closed);
+        let t = ticket(
+            &json!({"_id": "t", "name": "jan@acme.io", "title": "VAT", "status": "Inactive", "waitingSince": "2025-12-09T09:20:00Z", "myReadState": {"unread": true}, "channel": {"inboxEmailAddress": "support@x"}}),
+        );
+        assert_eq!(
+            (t.customer.as_str(), t.subject.as_str(), t.status, t.unread),
+            ("jan@acme.io", "VAT", TicketStatus::Closed, true)
+        );
+    }
+
+    #[test]
+    fn socket_events_decode() {
+        let none = |_: &str| false;
+        let created = decode(
+            "ConversationUpdated",
+            &[
+                json!("c1"),
+                json!({"id": "m9", "from": "u1", "createdAt": 1765272000000i64, "content": "yo"}),
+                json!("CreateMessage"),
+            ],
+            "me",
+            none,
+        );
+        assert!(
+            matches!(&created[..], [Decoded::Event(Event::MessageCreated(m))] if m.id == "m9" && m.author_id == "u1" && m.text == "yo")
+        );
+
+        let reply = decode(
+            "ConversationUpdated",
+            &[
+                json!("c1"),
+                json!({"id": "r1", "threadId": "m1"}),
+                json!("CreateMessage"),
+            ],
+            "me",
+            none,
+        );
+        assert!(
+            matches!(&reply[..], [Decoded::RefetchThread { channel_id, root_id }] if channel_id == "c1" && root_id == "m1")
+        );
+
+        let desk = decode(
+            "ConversationUpdated",
+            &[json!("t1"), json!({}), json!("ConversationStatusChanged")],
+            "me",
+            |id| id == "t1",
+        );
+        assert!(matches!(&desk[..], [Decoded::RefreshTicket(id)] if id == "t1"));
+
+        let deleted = decode(
+            "ConversationUpdated",
+            &[json!("c1"), json!({"id": "m9"}), json!("MessageDeleted")],
+            "me",
+            none,
+        );
+        assert!(
+            matches!(&deleted[..], [Decoded::Event(Event::MessageDeleted { message_id, .. })] if message_id == "m9")
+        );
+
+        let typing = decode(
+            "TypingStatusUpdated",
+            &[json!({"conversationId": "c1", "typingUsers": [{"id": "me"}, {"id": "u2"}]})],
+            "me",
+            none,
+        );
+        assert!(
+            matches!(&typing[..], [Decoded::Event(Event::Typing { user_id, .. })] if user_id == "u2")
+        );
+
+        let snap = decode(
+            "PresenceSnapshot",
+            &[json!([{"userId": "u1", "status": "online"}, {"userId": "u2", "status": "away"}])],
+            "me",
+            none,
+        );
+        assert_eq!(snap.len(), 2);
+        assert!(decode("SomethingNew", &[], "me", none).is_empty());
+    }
+
+    #[test]
+    fn errors_in_union_results_surface() {
+        let data = json!({"messages": {"__typename": "Error", "errorCode": "CONVERSATION_NOT_FOUND", "errorMessage": "gone"}});
+        assert!(
+            ok(&data, "messages")
+                .unwrap_err()
+                .to_string()
+                .contains("not found")
+        );
+        let failed = json!({"createMessage": {"__typename": "CreateMessage", "success": false, "errors": [{"errorMessage": "too big"}]}});
+        assert!(
+            mutation_ok(&failed, "createMessage")
+                .unwrap_err()
+                .to_string()
+                .contains("too big")
+        );
+    }
+}

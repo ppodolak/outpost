@@ -1,0 +1,7 @@
+mutation EditMessage($messageId: String!, $content: String, $html: String) {
+  editMessage(messageId: $messageId, content: $content, html: $html) {
+    __typename
+    ... on EditMessage { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

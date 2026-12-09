@@ -1,0 +1,7 @@
+mutation UnpinMessage($messageId: String!) {
+  unpinMessage(messageId: $messageId) {
+    __typename
+    ... on PinMessage { _id isPinned success }
+    ... on Error { errorCode errorMessage }
+  }
+}

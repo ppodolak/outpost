@@ -1,0 +1,7 @@
+mutation MarkThreadRead($threadId: String!, $lastSeenReplyId: String) {
+  markThreadRead(threadId: $threadId, lastSeenReplyId: $lastSeenReplyId) {
+    __typename
+    ... on MarkThreadReadResult { success }
+    ... on Error { errorCode errorMessage }
+  }
+}

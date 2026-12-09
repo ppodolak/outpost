@@ -102,6 +102,7 @@ pub struct App {
     pub typing: BTreeMap<Id, Vec<(Id, Instant)>>,
     pub flash: Option<(String, Instant)>,
     pub quit: bool,
+    requested: std::collections::HashSet<Id>,
     /// Set by ctrl-z; the run loop hands the terminal back to the shell.
     pub suspend: bool,
     pub keymap: Keymap,
@@ -146,6 +147,7 @@ impl App {
             typing: BTreeMap::new(),
             flash: None,
             quit: false,
+            requested: std::collections::HashSet::new(),
             suspend: false,
             keymap: Keymap::default(),
             drafts: BTreeMap::new(),
@@ -379,9 +381,35 @@ impl App {
     // ---- input ------------------------------------------------------------
 
     pub fn on_key(&mut self, key: KeyEvent) -> Vec<Command> {
-        let cmds = self.dispatch_key(key);
+        let mut cmds = self.dispatch_key(key);
         self.sync_composer();
+        cmds.extend(self.load_requests());
         cmds
+    }
+
+    /// Asks the backend for history the UI is about to show and does not
+    /// have: the open channel, the selected ticket. Each is asked for once.
+    pub fn load_requests(&mut self) -> Vec<Command> {
+        let mut out = Vec::new();
+        let channel = self.current_channel().map(|c| c.id.clone());
+        if self.tab == Tab::Chat
+            && let Some(id) = channel
+            && !self.data.messages.contains_key(&id)
+            && self.requested.insert(id.clone())
+        {
+            out.push(Command::LoadChannel { channel_id: id });
+        }
+        let ticket = self
+            .selected_ticket()
+            .filter(|t| t.messages.is_empty())
+            .map(|t| t.id.clone());
+        if self.tab == Tab::Desk
+            && let Some(id) = ticket
+            && self.requested.insert(id.clone())
+        {
+            out.push(Command::LoadTicket { ticket_id: id });
+        }
+        out
     }
 
     fn dispatch_key(&mut self, key: KeyEvent) -> Vec<Command> {
@@ -1162,6 +1190,54 @@ impl App {
 
     pub fn on_event(&mut self, event: Event) {
         match event {
+            Event::MessageDeleted {
+                channel_id,
+                message_id,
+            } => {
+                if let Some(list) = self.data.messages.get_mut(&channel_id) {
+                    list.retain(|m| m.id != message_id);
+                }
+                self.clamp_selection();
+            }
+            Event::MessagesLoaded {
+                channel_id,
+                mut messages,
+            } => {
+                messages.sort_by_key(|m| m.at);
+                self.data.messages.insert(channel_id.clone(), messages);
+                if self.current_channel().is_some_and(|c| c.id == channel_id) && self.follow {
+                    self.msg_sel = self.top_level().len().saturating_sub(1);
+                }
+            }
+            Event::ChannelsUpdated(channels) => {
+                let open = self.current_channel().map(|c| c.id.clone());
+                self.data.channels = channels;
+                self.channel = open
+                    .and_then(|id| self.data.channels.iter().position(|c| c.id == id))
+                    .unwrap_or(0);
+                self.clamp_selection();
+            }
+            Event::Resynced(snap) => {
+                // Keep the user where they were: same channel, same ticket, loaded history.
+                let open = self.current_channel().map(|c| c.id.clone());
+                let ticket = self.selected_ticket().map(|t| t.id.clone());
+                let mut snap = snap;
+                for (k, v) in std::mem::take(&mut self.data.messages) {
+                    snap.messages.entry(k).or_insert(v);
+                }
+                self.data = snap;
+                self.requested.clear();
+                self.sort_tickets();
+                self.channel = open
+                    .and_then(|id| self.data.channels.iter().position(|c| c.id == id))
+                    .unwrap_or(0);
+                if let Some(i) =
+                    ticket.and_then(|id| self.visible_tickets().iter().position(|t| t.id == id))
+                {
+                    self.ticket_sel = i;
+                }
+                self.clamp_selection();
+            }
             Event::MessageCreated(m) => self.message_created(m),
             Event::MessageUpdated(m) => {
                 if let Some(slot) = self
@@ -1259,6 +1335,26 @@ impl App {
         }
         if viewing && !top_level && self.thread.is_some() {
             self.thread_sel = self.thread_messages().len().saturating_sub(1);
+        }
+    }
+
+    fn clamp_selection(&mut self) {
+        self.msg_sel = self.msg_sel.min(self.top_level().len().saturating_sub(1));
+        self.ticket_sel = self
+            .ticket_sel
+            .min(self.visible_tickets().len().saturating_sub(1));
+        self.activity_sel = self
+            .activity_sel
+            .min(self.data.activity.len().saturating_sub(1));
+        if self
+            .thread
+            .as_ref()
+            .is_some_and(|r| !self.thread_messages().iter().any(|m| &m.id == r))
+        {
+            self.thread = None;
+            if self.focus == Focus::Thread {
+                self.focus = Focus::Messages;
+            }
         }
     }
 
@@ -1513,6 +1609,35 @@ mod tests {
         a.on_paste("not a path\nsecond");
         assert_eq!(a.composer, "not a path\nsecond");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn missing_history_is_requested_once_and_resync_keeps_place() {
+        let mut a = app();
+        a.data.messages.remove("general");
+        let i = a
+            .data
+            .channels
+            .iter()
+            .position(|c| c.id == "general")
+            .unwrap();
+        a.apply(Action::OpenChannel(i));
+        let cmds = a.on_key(code(KeyCode::Esc));
+        assert_eq!(
+            cmds,
+            vec![Command::LoadChannel {
+                channel_id: "general".into()
+            }]
+        );
+        assert!(a.on_key(code(KeyCode::Esc)).is_empty(), "asked twice");
+        let msgs = demo::snapshot(1_000_000).messages["general"].clone();
+        a.on_event(Event::MessagesLoaded {
+            channel_id: "general".into(),
+            messages: msgs,
+        });
+        assert_eq!(a.top_level().len(), 2);
+        a.on_event(Event::Resynced(demo::snapshot(1_000_000)));
+        assert_eq!(a.current_channel().unwrap().id, "general");
     }
 
     #[test]

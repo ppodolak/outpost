@@ -1,0 +1,7 @@
+mutation SetAvailability($availability: TeamChatAvailability, $until: String) {
+  setTeamChatAvailability(availability: $availability, until: $until) {
+    __typename
+    ... on TeamChatStatus { userId availability { value until } }
+    ... on Error { errorCode errorMessage }
+  }
+}

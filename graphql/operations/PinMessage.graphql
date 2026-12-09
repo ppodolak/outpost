@@ -1,0 +1,7 @@
+mutation PinMessage($messageId: String!) {
+  pinMessage(messageId: $messageId) {
+    __typename
+    ... on PinMessage { _id isPinned success }
+    ... on Error { errorCode errorMessage }
+  }
+}

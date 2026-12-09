@@ -1,0 +1,7 @@
+query Me {
+  profile {
+    __typename
+    ... on User { _id username displayName organization defaultChatChannelId }
+    ... on Error { errorCode errorMessage }
+  }
+}

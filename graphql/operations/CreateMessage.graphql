@@ -1,0 +1,12 @@
+# Chat messages, thread replies, help desk replies (with emailDetails) and notes (type Note).
+mutation CreateMessage($conversationId: String!, $type: MessageType!, $status: MessageStatus!, $content: String, $html: String, $mentions: [String], $threadId: String, $sendToChannel: Boolean, $attachments: [Upload!], $emailDetails: MessageEmailDetailsInput, $senderSocketId: String, $clientMessageId: String) {
+  createMessage(conversationId: $conversationId, type: $type, status: $status, content: $content, html: $html, mentions: $mentions, threadId: $threadId, sendToChannel: $sendToChannel, attachments: $attachments, emailDetails: $emailDetails, senderSocketId: $senderSocketId, clientMessageId: $clientMessageId) {
+    __typename
+    ... on CreateMessage {
+      success
+      errors { errorCode errorMessage }
+      message { _id userId content html createdAt type status threadId attachments { _id name mime size downloadUrl } }
+    }
+    ... on Error { errorCode errorMessage }
+  }
+}

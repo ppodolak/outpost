@@ -1,0 +1,7 @@
+query ChatUnread {
+  chatUnread {
+    __typename
+    ... on ChatUnread { totalUnreadMessages unreadConversationsCount perConversation { conversationId unread } }
+    ... on Error { errorCode errorMessage }
+  }
+}

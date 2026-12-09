@@ -11,6 +11,10 @@ use std::time::Duration;
 use crossterm::event::{Event as TermEvent, EventStream, KeyEventKind};
 use futures_util::StreamExt;
 use outpost_core::cache::Cache;
+use outpost_core::config::Resolved;
+use outpost_core::graphql::Api;
+use outpost_core::live::Live;
+use outpost_core::model::{Attachment, Snapshot};
 use outpost_core::model::{Command, Event};
 use outpost_core::{Result, demo};
 use tokio::signal::unix::{SignalKind, signal};
@@ -43,7 +47,69 @@ pub async fn run_demo() -> Result<()> {
     let keys = outpost_core::config::load()?.keys;
     let mut app = App::new(snapshot, true).with_drafts(drafts);
     app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
-    run(app, cache, cmd_tx, ev_rx).await
+    let (_err_tx, err_rx) = mpsc::channel(8);
+    run(app, cache, cmd_tx, ev_rx, err_rx, None).await
+}
+
+/// Runs the UI against Inbox (ADR-0003). Starts from the cache when there is
+/// one, so the UI is usable at once and offline; the backend connects in the
+/// background and replaces the data when it has loaded.
+pub async fn run_live(resolved: Resolved) -> Result<()> {
+    let api = Api::new(outpost_core::http_client(), resolved.clone());
+    // Fail early, before the alternate screen, when there is no session at all.
+    api.token(false).await?;
+    let cache = match Cache::open(&Cache::path_for(&resolved.name)) {
+        Ok(c) => Some(c),
+        Err(e) => {
+            eprintln!("cache unavailable, continuing without it: {e}");
+            None
+        }
+    };
+    let cached = cache
+        .as_ref()
+        .and_then(|c| c.load_snapshot().ok().flatten());
+    let drafts = cache
+        .as_ref()
+        .and_then(|c| c.drafts().ok())
+        .unwrap_or_default();
+
+    let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(64);
+    let (ev_tx, ev_rx) = mpsc::channel::<Event>(256);
+    let (err_tx, err_rx) = mpsc::channel::<String>(8);
+    let initial = match cached {
+        Some(snap) => snap,
+        None => {
+            eprintln!("Loading {} …", resolved.profile.api_url);
+            Snapshot::default()
+        }
+    };
+    let backend_api = api.clone();
+    tokio::spawn(async move {
+        let mut backoff = 1;
+        loop {
+            match Live::connect(backend_api.clone()).await {
+                Ok((live, snap)) => {
+                    if ev_tx.send(Event::Resynced(snap)).await.is_err() {
+                        return;
+                    }
+                    live.run(cmd_rx, ev_tx, err_tx).await;
+                    return;
+                }
+                Err(e) => {
+                    let _ = err_tx
+                        .send(format!("offline, retrying in {backoff}s: {e}"))
+                        .await;
+                    tokio::time::sleep(Duration::from_secs(backoff)).await;
+                    backoff = (backoff * 2).min(60);
+                }
+            }
+        }
+    });
+
+    let keys = outpost_core::config::load()?.keys;
+    let mut app = App::new(initial, false).with_drafts(drafts);
+    app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
+    run(app, cache, cmd_tx, ev_rx, err_rx, Some(api)).await
 }
 
 async fn run(
@@ -51,6 +117,8 @@ async fn run(
     mut cache: Option<Cache>,
     commands: mpsc::Sender<Command>,
     mut events: mpsc::Receiver<Event>,
+    mut errors: mpsc::Receiver<String>,
+    api: Option<Api>,
 ) -> Result<()> {
     // `init` enters the alternate screen and raw mode and installs a panic
     // hook that restores the terminal before the panic message prints.
@@ -66,6 +134,8 @@ async fn run(
     let mut input = EventStream::new();
     let mut term = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
+    // Finished downloads: the attachment, and the action waiting for it.
+    let (dl_tx, mut dl_rx) = mpsc::unbounded_channel::<DownloadDone>();
 
     let result = loop {
         // ponytail: redraws on every wake-up (≥4/s); add a dirty flag if CPU shows up in profiles.
@@ -83,6 +153,19 @@ async fn run(
                 Some(Err(e)) => break Err(e.into()),
                 None => break Ok(()),
             },
+            Some(msg) = errors.recv() => {
+                app.flash = Some((msg, std::time::Instant::now()));
+                vec![]
+            }
+            Some((a, then, failed)) = dl_rx.recv() => {
+                media.ready(&a.id);
+                match (failed, then) {
+                    (Some(e), Some(_)) => app.flash = Some((format!("could not download {}: {e}", a.name), std::time::Instant::now())),
+                    (None, Some(req)) => app.media_requests.push(req),
+                    _ => {}
+                }
+                vec![]
+            }
             Some(ev) = events.recv() => {
                 if let Some(c) = cache.as_mut()
                     && let Err(e) = c.apply(&ev)
@@ -100,6 +183,8 @@ async fn run(
             _ = term.recv() => break Ok(()),
             _ = hangup.recv() => break Ok(()),
         };
+        let mut cmds = cmds;
+        cmds.extend(app.load_requests());
         for c in cmds {
             if commands.send(c).await.is_err() {
                 break;
@@ -107,7 +192,21 @@ async fn run(
         }
         // ponytail: SQLite calls run on the UI task; they are sub-millisecond at this size. Move to a writer task if profiles show stalls.
         for req in std::mem::take(&mut app.media_requests) {
-            handle_media(&mut app, &media, req);
+            let a = match &req {
+                MediaRequest::Save(a)
+                | MediaRequest::OpenExternal(a)
+                | MediaRequest::Preview(a) => a.clone(),
+            };
+            match &api {
+                // Not on disk yet: download, then run the action.
+                Some(api) if !media.is_local(&a) => spawn_download(api, a, Some(req), &dl_tx),
+                _ => handle_media(&mut app, &media, req),
+            }
+        }
+        if let Some(api) = &api {
+            for a in media.take_wanted() {
+                spawn_download(api, a, None, &dl_tx);
+            }
         }
         if app.mode != Mode::Viewer {
             media.close_viewer();
@@ -134,6 +233,22 @@ async fn run(
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();
     result
+}
+
+type DownloadDone = (Attachment, Option<MediaRequest>, Option<String>);
+
+fn spawn_download(
+    api: &Api,
+    a: Attachment,
+    then: Option<MediaRequest>,
+    done: &mpsc::UnboundedSender<DownloadDone>,
+) {
+    let api = api.clone();
+    let done = done.clone();
+    tokio::spawn(async move {
+        let failed = media::download(&api, &a).await.err().map(|e| e.to_string());
+        let _ = done.send((a, then, failed));
+    });
 }
 
 fn next_wake(app: &App, media: &Media) -> Duration {

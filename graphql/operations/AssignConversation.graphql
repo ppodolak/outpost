@@ -1,0 +1,7 @@
+mutation AssignConversation($conversationId: String!, $userId: String) {
+  assignUserToConversation(conversationId: $conversationId, userId: $userId) {
+    __typename
+    ... on AssignUserToConversation { _id success assignee { _id displayName } }
+    ... on Error { errorCode errorMessage }
+  }
+}

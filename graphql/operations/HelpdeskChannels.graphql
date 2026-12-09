@@ -1,0 +1,7 @@
+query HelpdeskChannels($type: [String]) {
+  channels(type: $type) {
+    __typename
+    ... on ChannelList { items { _id name type status inboxEmailAddress } }
+    ... on Error { errorCode errorMessage }
+  }
+}

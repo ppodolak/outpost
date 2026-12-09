@@ -1,0 +1,7 @@
+mutation DeleteReaction($messageId: String!, $emoji: String, $code: String) {
+  deleteReaction(messageId: $messageId, reaction: { emoji: $emoji, code: $code }) {
+    __typename
+    ... on MessageDeleteReaction { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

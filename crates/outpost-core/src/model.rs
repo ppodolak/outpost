@@ -43,6 +43,9 @@ pub struct Attachment {
     pub name: String,
     pub size: u64,
     pub mime: String,
+    /// Where the live API serves the file; `None` for demo and local files.
+    #[serde(default)]
+    pub url: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -138,8 +141,26 @@ pub struct Snapshot {
 pub enum Event {
     MessageCreated(Message),
     MessageUpdated(Message),
-    Typing { channel_id: Id, user_id: Id },
-    PresenceChanged { user_id: Id, presence: Presence },
+    MessageDeleted {
+        channel_id: Id,
+        message_id: Id,
+    },
+    /// A page of history replaced the channel's messages.
+    MessagesLoaded {
+        channel_id: Id,
+        messages: Vec<Message>,
+    },
+    ChannelsUpdated(Vec<Channel>),
+    /// Fresh state after (re)connecting; replaces what the UI shows.
+    Resynced(Snapshot),
+    Typing {
+        channel_id: Id,
+        user_id: Id,
+    },
+    PresenceChanged {
+        user_id: Id,
+        presence: Presence,
+    },
     TicketUpdated(Ticket),
     ActivityAdded(Activity),
 }
@@ -171,6 +192,14 @@ pub enum Command {
         user_id: Id,
     },
     SetPresence(Presence),
+    /// Fetch a channel's recent history (the UI opened it, nothing cached).
+    LoadChannel {
+        channel_id: Id,
+    },
+    /// Fetch a ticket's messages.
+    LoadTicket {
+        ticket_id: Id,
+    },
 }
 
 /// Media type from a file name, for the few types the client treats

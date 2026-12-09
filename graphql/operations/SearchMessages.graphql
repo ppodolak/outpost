@@ -1,0 +1,9 @@
+query SearchMessages($searchQuery: String, $msgType: String!, $page: Int, $perPage: Int) {
+  searchMessages(searchQuery: $searchQuery, msgType: $msgType, pagination: { page: $page, perPage: $perPage }) {
+    __typename
+    ... on MessageListSearch {
+      items { _id createdAt userId userName content type conversation { _id name } }
+    }
+    ... on Error { errorCode errorMessage }
+  }
+}

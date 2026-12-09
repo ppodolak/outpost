@@ -1,0 +1,8 @@
+# Team Chat read marker: the newest message the user has seen.
+mutation MarkConversationRead($conversationId: String!, $lastSeenMsg: String!) {
+  editConversationSubscription(conversationId: $conversationId, lastSeenMsg: $lastSeenMsg) {
+    __typename
+    ... on EditConversationSubscription { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

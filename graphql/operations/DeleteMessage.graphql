@@ -1,0 +1,7 @@
+mutation DeleteMessage($messageId: String!) {
+  deleteMessage(messageId: $messageId) {
+    __typename
+    ... on DeleteMessage { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

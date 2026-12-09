@@ -1,0 +1,22 @@
+# Channel history, a thread (with threadId), or a help desk conversation.
+query Messages($conversationId: String!, $threadId: String, $limit: Int!, $previousCursor: String, $nextCursor: String, $referencedMsg: String) {
+  messages(conversationId: $conversationId, threadId: $threadId, limit: $limit, previousCursor: $previousCursor, nextCursor: $nextCursor, referencedMsg: $referencedMsg) {
+    __typename
+    ... on MessageList {
+      conversationId
+      items {
+        __typename
+        ... on Message {
+          _id userId userName userEmail content html createdAt type status
+          threadId isPinned
+          threadMeta { replyCount lastReplyAt }
+          reactions { emoji code owners { _id username } }
+          attachments { _id name mime size downloadUrl }
+          emailSubject emailDetails { from to cc mailMsgId }
+        }
+      }
+      pageInfo { prevCursor nextCursor hasNextPage hasPrevPage messagesLimitOccured }
+    }
+    ... on Error { errorCode errorMessage }
+  }
+}

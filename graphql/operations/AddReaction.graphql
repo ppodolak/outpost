@@ -1,0 +1,7 @@
+mutation AddReaction($messageId: String!, $emoji: String, $code: String) {
+  addReaction(messageId: $messageId, reaction: { emoji: $emoji, code: $code }) {
+    __typename
+    ... on MessageAddReaction { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

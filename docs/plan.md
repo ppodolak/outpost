@@ -26,8 +26,8 @@ non-production Inbox environment.
 | 3 | Spike S1 — Socket.IO: own websocket-only Engine.IO 4 client (`rust_socketio` needs OpenSSL) | done against a socket.io 4.8 server: auth, events, ping/pong, reconnect, refused token → exit 3. Not yet against Inbox |
 | 4 | Spike S2 — sign-in against a real authentik native client | blocked on P1, P2 |
 | 5 | `outpost debug socket`, `outpost debug schema` (introspection, pruning, no descriptions) | done; schema not yet fetched (needs P2, P4) |
-| 6 | First committed operation + `graphql_client` codegen | after the first schema fetch |
-| 7 | Private notes mapping MVP features to operations and socket events, kept outside the repo | after S2 |
+| 6 | Operations + `graphql_client` codegen | done (22 operations, pruned schema from Inbox's SDL file) |
+| 7 | Private notes mapping MVP features to operations and socket events, kept outside the repo | done (`docs/research/`, ignored) |
 
 Accept: CI green; both spikes demoed against a non-production Inbox; every MVP
 feature mapped to operations.
@@ -59,7 +59,7 @@ Started early on demo data (ADR-0014), so the UI can be built and tested before 
 | Command palette (fuzzy), which-key hints, help overlay, `:q`, `:status` | done |
 | Keymap remapping from config (`[keys]`), conflicts reported at start | done |
 | Markdown renderer (ADR-0009): inline styles, lists, quotes, tables, task lists, links with visible targets, highlighted code blocks, safe emoji widths, email quote collapsing | done; HTML email to text waits for live data |
-| Live backend: GraphQL queries + socket events mapped onto `Event` | blocked on P1, P2, P4 |
+| Live backend: 22 typed operations (schema from Inbox's SDL, ADR-0016), socket events decoded onto `Event`, commands as mutations, reconnect resync, start from cache, async attachment downloads | done; tested against a fake Inbox, not yet against a real one (P1, P2) |
 | SQLite cache (ADR-0006): snapshot, write-through events, drafts per conversation, FTS search (`/`), retention, rebuild keeping drafts | done; outbox waits for live sends |
 | Commands: `chat channels`, `chat read`, `unread` | todo |
 

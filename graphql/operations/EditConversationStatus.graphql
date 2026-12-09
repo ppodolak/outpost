@@ -1,0 +1,7 @@
+mutation EditConversationStatus($conversationId: String!, $status: ConversationStatus!, $prevStatus: ConversationStatus!, $snoozeTimestamp: String, $senderSocketId: String) {
+  editConversationStatus(conversationId: $conversationId, status: $status, prevStatus: $prevStatus, snoozeTimestamp: $snoozeTimestamp, senderSocketId: $senderSocketId) {
+    __typename
+    ... on EditConversationStatus { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

@@ -153,6 +153,53 @@ pub struct Media {
     decoded: HashMap<String, Option<Arc<Decoded>>>,
     thumbs: HashMap<String, StatefulProtocol>,
     viewer: Option<ViewerState>,
+    /// Live downloads: images the UI wants and the disk cache lacks.
+    wanted: Vec<Attachment>,
+    inflight: std::collections::HashSet<String>,
+}
+
+/// Where a downloaded attachment is kept (ADR-0015 disk cache).
+pub fn cached_path(a: &Attachment) -> PathBuf {
+    paths::cache_dir().join("media").join(safe_file_name(&a.id))
+}
+
+/// Downloads an attachment into the disk cache with the user's session.
+pub async fn download(api: &outpost_core::graphql::Api, a: &Attachment) -> Result<PathBuf> {
+    let url = a
+        .url
+        .as_deref()
+        .ok_or_else(|| Error::Config(format!("{} has no download link", a.name)))?;
+    let base = api.resolved().profile.api_url.trim_end_matches('/');
+    let url = if url.starts_with("http") {
+        url.to_owned()
+    } else {
+        format!("{base}/{}", url.trim_start_matches('/'))
+    };
+    let token = api.token(false).await?;
+    let resp = api
+        .http()
+        .get(&url)
+        .bearer_auth(token)
+        .send()
+        .await?
+        .error_for_status()
+        .map_err(|e| Error::Server(e.to_string()))?;
+    if resp
+        .content_length()
+        .is_some_and(|n| n as usize > MAX_BYTES)
+    {
+        return Err(Error::Config("file larger than 25 MB".into()));
+    }
+    let bytes = resp.bytes().await?;
+    if bytes.len() > MAX_BYTES {
+        return Err(Error::Config("file larger than 25 MB".into()));
+    }
+    let path = cached_path(a);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, &bytes)?;
+    Ok(path)
 }
 
 struct ViewerState {
@@ -170,6 +217,8 @@ impl Media {
             decoded: HashMap::new(),
             thumbs: HashMap::new(),
             viewer: None,
+            wanted: Vec::new(),
+            inflight: std::collections::HashSet::new(),
         }
     }
 
@@ -212,13 +261,38 @@ impl Media {
             return demo_bytes(&a.id)
                 .ok_or_else(|| Error::Config(format!("no demo content for {}", a.name)));
         }
-        // ponytail: live downloads arrive with the API mapping (M2); they go through the same decode limits.
-        Err(Error::Config("downloads need the live connection".into()))
+        match std::fs::read(cached_path(a)) {
+            Ok(b) => Ok(b),
+            Err(_) => Err(Error::Config(format!("{} is still downloading", a.name))),
+        }
+    }
+
+    /// Images to download for the live UI; each is handed out once.
+    pub fn take_wanted(&mut self) -> Vec<Attachment> {
+        std::mem::take(&mut self.wanted)
+    }
+
+    /// A download finished: decode it on the next draw.
+    pub fn ready(&mut self, id: &str) {
+        self.inflight.remove(id);
+        self.decoded.remove(id);
+        self.thumbs.remove(id);
+    }
+
+    /// Ensures an attachment is on disk before an explicit action (save, open).
+    pub fn is_local(&self, a: &Attachment) -> bool {
+        self.demo || a.id.starts_with("file:") || cached_path(a).exists()
     }
 
     fn decoded(&mut self, a: &Attachment) -> Option<Arc<Decoded>> {
         if let Some(d) = self.decoded.get(&a.id) {
             return d.clone();
+        }
+        if !self.is_local(a) {
+            if a.url.is_some() && self.inflight.insert(a.id.clone()) {
+                self.wanted.push(a.clone());
+            }
+            return None;
         }
         // ponytail: decodes on the UI thread at first view; fine for chat-sized images, move to spawn_blocking for large ones.
         let d = self.fetch(a).and_then(|b| decode(&b)).map(Arc::new);

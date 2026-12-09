@@ -1,0 +1,18 @@
+query HelpdeskConversations($status: String, $limit: Int!, $nextCursor: String, $channel: String) {
+  conversationListEmail(status: $status, limit: $limit, nextCursor: $nextCursor, channel: $channel) {
+    __typename
+    ... on ConversationListEmail {
+      items {
+        __typename
+        ... on Conversation {
+          _id name title status waitingSince snoozeTimestamp lastMessageAt unreadCount
+          channel { _id name inboxEmailAddress }
+          assignee { _id displayName }
+          myReadState { unread }
+        }
+      }
+      pageInfo { nextCursor hasNextPage }
+    }
+    ... on Error { errorCode errorMessage }
+  }
+}

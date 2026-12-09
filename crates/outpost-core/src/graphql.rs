@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use crate::config::Resolved;
 use crate::{Error, Result, auth};
 
+#[derive(Clone)]
 pub struct Api {
     http: reqwest::Client,
     resolved: Resolved,
@@ -45,18 +46,55 @@ impl Api {
         )
     }
 
-    /// Runs one operation and returns its `data`.
+    /// Runs one raw operation and returns its `data`.
     pub async fn execute(&self, query: &str, variables: Value) -> Result<Value> {
-        let body = json!({ "query": query, "variables": variables });
+        self.send(json!({ "query": query, "variables": variables }), &[])
+            .await
+    }
+
+    /// Runs a generated operation (`crate::ops`) and returns its `data`.
+    pub async fn run<Q: graphql_client::GraphQLQuery>(
+        &self,
+        variables: Q::Variables,
+    ) -> Result<Value> {
+        let body =
+            serde_json::to_value(Q::build_query(variables)).map_err(|e| Error::Other(e.into()))?;
+        self.send(body, &[]).await
+    }
+
+    /// Like `run`, uploading `files` into the `attachments` variable using
+    /// the GraphQL multipart request spec.
+    pub async fn run_with_files<Q: graphql_client::GraphQLQuery>(
+        &self,
+        variables: Q::Variables,
+        files: &[std::path::PathBuf],
+    ) -> Result<Value> {
+        let mut body =
+            serde_json::to_value(Q::build_query(variables)).map_err(|e| Error::Other(e.into()))?;
+        if !files.is_empty() {
+            body["variables"]["attachments"] = Value::Array(vec![Value::Null; files.len()]);
+        }
+        self.send(body, files).await
+    }
+
+    pub async fn token(&self, force_refresh: bool) -> Result<String> {
+        auth::access_token(&self.http, &self.resolved, force_refresh).await
+    }
+
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    async fn send(&self, body: Value, files: &[std::path::PathBuf]) -> Result<Value> {
         for retry in [false, true] {
             let token = auth::access_token(&self.http, &self.resolved, retry).await?;
-            let resp = self
-                .http
-                .post(self.endpoint())
-                .bearer_auth(token)
-                .json(&body)
-                .send()
-                .await?;
+            let req = self.http.post(self.endpoint()).bearer_auth(token);
+            let req = if files.is_empty() {
+                req.json(&body)
+            } else {
+                req.multipart(multipart(&body, files).await?)
+            };
+            let resp = req.send().await?;
             let status = resp.status();
             if status == reqwest::StatusCode::UNAUTHORIZED {
                 if retry {
@@ -91,4 +129,27 @@ impl Api {
             self.resolved.name
         )))
     }
+}
+
+async fn multipart(body: &Value, files: &[std::path::PathBuf]) -> Result<reqwest::multipart::Form> {
+    let map: serde_json::Map<String, Value> = (0..files.len())
+        .map(|i| (i.to_string(), json!([format!("variables.attachments.{i}")])))
+        .collect();
+    let mut form = reqwest::multipart::Form::new()
+        .text("operations", body.to_string())
+        .text("map", Value::Object(map).to_string());
+    for (i, path) in files.iter().enumerate() {
+        let bytes = tokio::fs::read(path).await?;
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".into());
+        let mime = crate::model::mime_for(&name);
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(name)
+            .mime_str(mime)
+            .map_err(|e| Error::Other(e.into()))?;
+        form = form.part(i.to_string(), part);
+    }
+    Ok(form)
 }

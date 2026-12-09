@@ -276,6 +276,44 @@ impl Cache {
                 Ok(())
             }
             Event::Typing { .. } => Ok(()),
+            Event::MessageDeleted { message_id, .. } => {
+                self.conn
+                    .execute("DELETE FROM messages WHERE id = ?1", [message_id])
+                    .map_err(db)?;
+                self.conn
+                    .execute("DELETE FROM messages_fts WHERE id = ?1", [message_id])
+                    .map_err(db)?;
+                Ok(())
+            }
+            Event::MessagesLoaded { messages, .. } => {
+                let tx = self.conn.transaction().map_err(db)?;
+                for m in messages {
+                    upsert_message(&tx, m)?;
+                }
+                tx.commit().map_err(db)
+            }
+            Event::ChannelsUpdated(channels) => {
+                let tx = self.conn.transaction().map_err(db)?;
+                tx.execute("DELETE FROM channels", []).map_err(db)?;
+                for (i, c) in channels.iter().enumerate() {
+                    tx.execute(
+                        "INSERT INTO channels (id, position, json) VALUES (?1, ?2, ?3)",
+                        params![c.id, i as i64, json(c)?],
+                    )
+                    .map_err(db)?;
+                }
+                tx.commit().map_err(db)
+            }
+            // Keeps the cached history: a resync replaces lists, not the messages already fetched.
+            Event::Resynced(snap) => {
+                let mut merged = snap.clone();
+                if let Some(old) = self.load_snapshot()? {
+                    for (k, v) in old.messages {
+                        merged.messages.entry(k).or_insert(v);
+                    }
+                }
+                self.save_snapshot(&merged)
+            }
         }
     }
 
