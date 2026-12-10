@@ -631,7 +631,7 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
         }),
         Command::Search { .. } => vec![],
         // Forwarding goes out through the public API; the demo has nothing to show for it.
-        Command::DeskForward { .. } => vec![],
+        Command::DeskForward { .. } | Command::DeskSend { .. } => vec![],
         Command::MarkRead { .. }
         | Command::LoadChannel { .. }
         | Command::LoadTicket { .. }

@@ -103,6 +103,8 @@ pub struct DeskCompose {
     pub note: bool,
     /// Forwarding this email instead of replying.
     pub forward: Option<Id>,
+    /// A new email (no conversation yet): From and Subject are in the editor.
+    pub new_email: bool,
     /// Recipients the header block started with.
     pub defaults: Recipients,
 }
@@ -110,6 +112,7 @@ pub struct DeskCompose {
 impl DeskCompose {
     fn draft_key(&self) -> String {
         match &self.forward {
+            _ if self.new_email => "desk/new".into(),
             Some(_) => format!("desk/{}/forward", self.ticket_id),
             None => format!("desk/{}/{}", self.ticket_id, self.note),
         }
@@ -176,6 +179,8 @@ pub struct DeskPending {
     pub raw: String,
     pub body: String,
     pub recipients: Recipients,
+    /// New email only: (from, subject).
+    pub header: Option<(String, String)>,
 }
 
 /// Largest upload the client accepts (ADR-0015).
@@ -706,6 +711,14 @@ impl App {
                             self.drafts.insert(key_name.clone(), String::new());
                             self.dirty_drafts.push(key_name);
                             // Explicit recipients only when the user changed them.
+                            if let Some((from, subject)) = p.header {
+                                return vec![Command::DeskSend {
+                                    from,
+                                    subject,
+                                    text: p.body,
+                                    recipients: p.recipients,
+                                }];
+                            }
                             if let Some(message_id) = p.compose.forward {
                                 return vec![Command::DeskForward {
                                     ticket_id: p.compose.ticket_id,
@@ -1486,7 +1499,8 @@ impl App {
             Action::DeskReplyAll if self.tab == Tab::Desk => return self.desk_write(false, true),
             Action::DeskNote if self.tab == Tab::Desk => return self.desk_write(true, false),
             Action::DeskForward if self.tab == Tab::Desk => return self.desk_forward(),
-            Action::DeskNote | Action::DeskReplyAll | Action::DeskForward => {}
+            Action::DeskNew if self.tab == Tab::Desk => return self.desk_new(),
+            Action::DeskNote | Action::DeskReplyAll | Action::DeskForward | Action::DeskNew => {}
             Action::ReplyInThread => {
                 if self.tab == Tab::Chat
                     && let Some(m) = self.selected_message()
@@ -1858,8 +1872,14 @@ impl App {
             return;
         };
         // Desk replies go out as email: parse the header, then confirm (ADR-0010).
+        let mut header = None;
         let parsed = if compose.note {
             Ok((compose.defaults.clone(), text.trim().to_owned()))
+        } else if compose.new_email {
+            outpost_core::compose::parse_new_email(&text).map(|(from, subject, r, body)| {
+                header = Some((from, subject));
+                (r, body)
+            })
         } else {
             outpost_core::compose::parse_reply(&text, &compose.defaults)
         };
@@ -1886,6 +1906,7 @@ impl App {
                     raw: text,
                     body,
                     recipients,
+                    header,
                 });
                 self.mode = Mode::Confirm;
             }
@@ -1919,6 +1940,7 @@ impl App {
             ticket_id: t.id.clone(),
             note,
             forward: None,
+            new_email: false,
             defaults: defaults.clone(),
         };
         let draft = self
@@ -1931,6 +1953,32 @@ impl App {
             (None, true) => String::new(),
             (None, false) => outpost_core::compose::header_template(&defaults, ""),
         };
+        self.desk_compose = Some(compose);
+        self.editor_request = true;
+        vec![]
+    }
+
+    /// `N`: a new email; From starts as the selected conversation's inbox.
+    fn desk_new(&mut self) -> Vec<Command> {
+        let from = self
+            .selected_ticket()
+            .or(self.data.tickets.first())
+            .map(|t| t.inbox.clone())
+            .unwrap_or_default();
+        self.sync_composer();
+        let compose = DeskCompose {
+            ticket_id: String::new(),
+            note: false,
+            forward: None,
+            new_email: true,
+            defaults: Recipients::default(),
+        };
+        self.composer = self
+            .drafts
+            .get(&compose.draft_key())
+            .filter(|d| !d.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| outpost_core::compose::new_email_template(&from));
         self.desk_compose = Some(compose);
         self.editor_request = true;
         vec![]
@@ -1955,6 +2003,7 @@ impl App {
             ticket_id: t.id.clone(),
             note: false,
             forward: Some(m.id.clone()),
+            new_email: false,
             defaults: Recipients::default(),
         };
         self.composer = self
@@ -2805,6 +2854,29 @@ mod tests {
             a.flash
                 .as_ref()
                 .is_some_and(|(m, _)| m.contains(":smile:") && m.contains(":sparkles:"))
+        );
+    }
+
+    #[test]
+    fn desk_new_email_through_editor() {
+        let mut a = app();
+        typed(&mut a, "3");
+        typed(&mut a, "N");
+        assert!(
+            a.editor_request && a.composer.starts_with("From: "),
+            "{}",
+            a.composer
+        );
+        a.editor_request = false;
+        a.set_composer_from_editor(
+            "From: support@x.io\nSubject: Hi\nTo: jan@acme.io\n---\nHello".into(),
+        );
+        assert_eq!(a.mode, Mode::Confirm);
+        let cmds = typed(&mut a, "y");
+        assert!(
+            matches!(&cmds[..], [Command::DeskSend { from, subject, text, recipients }]
+                if from == "support@x.io" && subject == "Hi" && text == "Hello" && recipients.to == ["jan@acme.io"]),
+            "{cmds:?}"
         );
     }
 

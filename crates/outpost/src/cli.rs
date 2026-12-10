@@ -1262,6 +1262,7 @@ mod tests {
                 Command::SetTicketTags { .. } => Some("desk tag"),
                 Command::DeskReply { .. } => Some("desk reply / desk note"),
                 Command::DeskForward { .. } => Some("desk forward"),
+                Command::DeskSend { .. } => Some("desk send"),
                 Command::SetPresence(_) => Some("status set"),
                 Command::Search { .. } => Some("search"),
                 Command::LoadChannel { .. } => Some("chat read"),

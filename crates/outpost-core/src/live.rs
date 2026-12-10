@@ -835,6 +835,23 @@ impl Live {
                 mutation_ok(&data, "createMessage")?;
                 self.refresh_ticket(&ticket_id).await
             }
+            Command::DeskSend {
+                from,
+                subject,
+                text,
+                recipients: r,
+            } => {
+                let to = crate::public_api::To {
+                    to: r.to,
+                    cc: r.cc,
+                    bcc: r.bcc,
+                };
+                let conversation =
+                    crate::public_api::send(self.api.resolved(), &from, &to, &subject, &text)
+                        .await?;
+                // The new conversation reaches the Desk list through the socket; fetch it now too.
+                self.refresh_ticket(&conversation).await.or(Ok(vec![]))
+            }
             Command::DeskForward {
                 ticket_id,
                 message_id,

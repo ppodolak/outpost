@@ -116,6 +116,48 @@ pub fn parse_reply(text: &str, defaults: &Recipients) -> Result<(Recipients, Str
     Ok((r, body.trim().to_owned()))
 }
 
+/// The editor text for a new email.
+pub fn new_email_template(from: &str) -> String {
+    format!(
+        "From: {from}\nSubject: \n{}",
+        header_template(&Recipients::default(), "")
+    )
+}
+
+/// Parses an edited new email: `From:` and `Subject:` lines, then the reply
+/// headers and body. Returns (from, subject, recipients, body).
+pub fn parse_new_email(text: &str) -> Result<(String, String, Recipients, String), String> {
+    let (mut from, mut subject) = (String::new(), String::new());
+    let rest: String = text
+        .lines()
+        .filter(|l| {
+            let lower = l.trim_start().to_ascii_lowercase();
+            if let Some(v) = lower.strip_prefix("from:") {
+                from = l.trim_start()[l.trim_start().len() - v.len()..]
+                    .trim()
+                    .to_owned();
+                false
+            } else if let Some(v) = lower.strip_prefix("subject:") {
+                subject = l.trim_start()[l.trim_start().len() - v.len()..]
+                    .trim()
+                    .to_owned();
+                false
+            } else {
+                true
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    if from.is_empty() {
+        return Err("give the inbox to send from on the From: line".into());
+    }
+    if subject.is_empty() {
+        return Err("a new email needs a Subject".into());
+    }
+    let (r, body) = parse_reply(&rest, &Recipients::default())?;
+    Ok((from, subject, r, body))
+}
+
 /// Puts an error above the header so the user sees it when the editor reopens.
 pub fn with_error(text: &str, error: &str) -> String {
     let rest: String = text
@@ -158,6 +200,21 @@ mod tests {
                 &["Jan@acme.io", "accounts@acme.io"],
             )],
         }
+    }
+
+    #[test]
+    fn new_email_headers() {
+        let t = new_email_template("support@x.io")
+            .replace("Subject: ", "Subject: Your invoice")
+            .replace("To: ", "To: jan@acme.io")
+            + "Hello";
+        let (from, subject, r, body) = parse_new_email(&t).unwrap();
+        assert_eq!(
+            (from.as_str(), subject.as_str(), body.as_str()),
+            ("support@x.io", "Your invoice", "Hello")
+        );
+        assert_eq!(r.to, vec!["jan@acme.io"]);
+        assert!(parse_new_email(&new_email_template("support@x.io")).is_err());
     }
 
     #[test]

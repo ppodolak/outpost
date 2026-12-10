@@ -289,6 +289,11 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             Some(p) => {
                 let what = if p.compose.note {
                     "add internal note".to_owned()
+                } else if let Some((from, subject)) = &p.header {
+                    format!(
+                        "send \"{subject}\" from {from} to {}",
+                        p.recipients.to.join(", ")
+                    )
                 } else if p.compose.forward.is_some() {
                     format!("forward the last email to {}", p.recipients.to.join(", "))
                 } else {

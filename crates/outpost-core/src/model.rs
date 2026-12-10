@@ -338,6 +338,13 @@ pub enum Command {
         comment: String,
         recipients: crate::compose::Recipients,
     },
+    /// Help desk: a new email from one of the inboxes (public /v1 API, ADR-0019).
+    DeskSend {
+        from: String,
+        subject: String,
+        text: String,
+        recipients: crate::compose::Recipients,
+    },
     /// Help desk tags, by name; applied to the ticket's latest message.
     SetTicketTags {
         ticket_id: Id,
