@@ -265,7 +265,7 @@ async fn run(cli: Cli) -> Result<()> {
                             "For pictures (sender's avatar) in notifications: brew install terminal-notifier"
                         );
                     }
-                    if cfg!(target_os = "macos") && custom.is_none() {
+                    if argv[0] == "osascript" {
                         println!(
                             "No banner? System Settings → Notifications → Script Editor: allow notifications.\n\
                              (macOS shows notifications from osascript under Script Editor.) Also check Focus / Do Not Disturb."
