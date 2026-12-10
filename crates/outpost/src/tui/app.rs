@@ -2045,8 +2045,7 @@ impl App {
                     .is_some_and(|x| x.assignee.as_deref() == Some(self.data.me.as_str()));
                 let now_mine = t.assignee.as_deref() == Some(self.data.me.as_str());
                 if now_mine && !was_mine && !self.self_assigned.contains(&t.id) {
-                    let body = format!("{} — {}", t.subject, t.customer);
-                    self.notify_about(&t.id, "Assigned to you".into(), &body);
+                    self.notify_about(&t.id, t.customer.clone(), "assigned to you", &t.subject);
                 }
                 self.self_assigned.retain(|id| id != &t.id);
                 let selected = self.selected_ticket().map(|x| x.id.clone());
@@ -2071,7 +2070,7 @@ impl App {
     /// Queues a desktop notification unless notifications are off, do not
     /// disturb or quiet hours apply, or the same conversation notified in the
     /// last 5 seconds.
-    fn notify_about(&mut self, key: &str, title: String, body: &str) {
+    fn notify_about(&mut self, key: &str, title: String, subtitle: &str, body: &str) {
         let dnd = self.dnd_until.is_some_and(|u| u > now_secs());
         if !self.notify.enabled || dnd || self.notify.quiet.is_some_and(in_quiet_hours) {
             return;
@@ -2084,12 +2083,20 @@ impl App {
             return;
         }
         self.last_notice.insert(key.to_owned(), Instant::now());
-        let body: String = super::markdown::clean(body)
-            .replace('\n', " ")
-            .chars()
-            .take(200)
-            .collect();
-        self.notices.push(super::notify::Notice { title, body });
+        // The beginning of the message, on one line.
+        let clean = super::markdown::clean(body)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        let mut body: String = clean.chars().take(140).collect();
+        if clean.chars().count() > 140 {
+            body.push('…');
+        }
+        self.notices.push(super::notify::Notice {
+            title,
+            subtitle: subtitle.to_owned(),
+            body,
+        });
     }
 
     fn message_created(&mut self, m: Message) {
@@ -2116,13 +2123,23 @@ impl App {
                 && self.current_channel().is_some_and(|c| c.id == m.channel_id);
             if (direct || reply_to_me || m.mentions_me || m.text.contains(&me_tag)) && !visible {
                 let who = self.user_name(&m.author_id).to_owned();
-                let title = match (&channel, direct, reply_to_me) {
-                    (_, true, _) => who,
-                    (Some(c), _, true) => format!("{who} replied in #{}", c.name),
-                    (Some(c), _, _) => format!("{who} in #{}", c.name),
-                    (None, _, _) => who,
+                let title = match &channel {
+                    Some(c) if !direct => format!("{who} · #{}", c.name),
+                    _ => who,
                 };
-                self.notify_about(&m.channel_id, title, &m.text);
+                let why = if direct {
+                    "direct message"
+                } else if m.mentions_me || m.text.contains(&me_tag) {
+                    "mentioned you"
+                } else {
+                    "replied to your thread"
+                };
+                let text = if m.text.trim().is_empty() && !m.attachments.is_empty() {
+                    format!("📎 {}", m.attachments[0].name)
+                } else {
+                    m.text.clone()
+                };
+                self.notify_about(&m.channel_id, title, why, &text);
             }
         }
         for bucket in [
@@ -2794,7 +2811,11 @@ mod tests {
             "tom",
             "@you lunch?",
         )));
-        assert_eq!(a.notices.last().unwrap().title, "tom in #general");
+        let n = a.notices.last().unwrap();
+        assert_eq!(
+            (n.title.as_str(), n.subtitle.as_str()),
+            ("tom · #general", "mentioned you")
+        );
         // A DM while looking at it with the window focused: none; unfocused: yes.
         let i = a
             .data
@@ -2851,7 +2872,7 @@ mod tests {
             .clone();
         t.assignee = Some("me".into());
         a.on_event(Event::TicketUpdated(t));
-        assert_eq!(a.notices.last().unwrap().title, "Assigned to you");
+        assert_eq!(a.notices.last().unwrap().subtitle, "assigned to you");
     }
 
     #[test]

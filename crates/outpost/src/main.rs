@@ -241,8 +241,9 @@ async fn run(cli: Cli) -> Result<()> {
         } => {
             let cfg = outpost_core::config::load()?;
             let n = tui::notify::Notice {
-                title: "outpost".into(),
-                body: "Notifications work.".into(),
+                title: "Anna · #general".into(),
+                subtitle: "mentioned you (test from outpost)".into(),
+                body: "Notifications work: this is how a mention looks.".into(),
             };
             let custom = cfg.notifications.command.as_deref();
             match tui::notify::command_for(&n, custom) {

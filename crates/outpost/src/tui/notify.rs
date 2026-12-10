@@ -7,7 +7,11 @@ use std::process::{Command, Stdio};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
+    /// Who, and where: "Anna · #Backend", or "Anna" for a DM.
     pub title: String,
+    /// Why: "mentioned you", "direct message", … (macOS shows it under the title).
+    pub subtitle: String,
+    /// The beginning of the message.
     pub body: String,
 }
 
@@ -31,17 +35,24 @@ fn on_path(program: &str) -> bool {
 
 /// The argv that shows `n`, or `None` for the terminal bell.
 pub fn command_for(n: &Notice, custom: Option<&[String]>) -> Option<Vec<String>> {
+    // Without a subtitle line (notify-send, own commands) it goes in the title.
+    let full_title = if n.subtitle.is_empty() {
+        n.title.clone()
+    } else {
+        format!("{} — {}", n.title, n.subtitle)
+    };
     if let Some(argv) = custom.filter(|a| !a.is_empty()) {
         let mut v = argv.to_vec();
-        v.push(n.title.clone());
+        v.push(full_title);
         v.push(n.body.clone());
         return Some(v);
     }
     if cfg!(target_os = "macos") {
         let script = format!(
-            "display notification \"{}\" with title \"{}\"",
+            "display notification \"{}\" with title \"{}\" subtitle \"{}\"",
             applescript(&n.body),
-            applescript(&n.title)
+            applescript(&n.title),
+            applescript(&n.subtitle)
         );
         return Some(vec!["osascript".into(), "-e".into(), script]);
     }
@@ -49,7 +60,7 @@ pub fn command_for(n: &Notice, custom: Option<&[String]>) -> Option<Vec<String>>
         vec![
             "notify-send".into(),
             "--app-name=outpost".into(),
-            n.title.clone(),
+            full_title,
             n.body.clone(),
         ]
     })
@@ -92,6 +103,7 @@ mod tests {
     fn applescript_cannot_be_broken_out_of() {
         let n = Notice {
             title: "anna \"x\"".into(),
+            subtitle: String::new(),
             body: "\" & do shell script \"rm -rf ~\" & \"\x1b[2J".into(),
         };
         let argv = command_for(&n, None);
@@ -99,7 +111,7 @@ mod tests {
             let script = &argv.unwrap()[2];
             assert_eq!(
                 script,
-                "display notification \"\\\" & do shell script \\\"rm -rf ~\\\" & \\\"[2J\" with title \"anna \\\"x\\\"\""
+                "display notification \"\\\" & do shell script \\\"rm -rf ~\\\" & \\\"[2J\" with title \"anna \\\"x\\\"\" subtitle \"\""
             );
         }
     }
@@ -110,6 +122,7 @@ mod tests {
         let script = format!("printf '%s|%s' \"$1\" \"$2\" > '{}'", out.display());
         let n = Notice {
             title: "anna".into(),
+            subtitle: String::new(),
             body: "hi \"there\"".into(),
         };
         deliver(
@@ -137,6 +150,7 @@ mod tests {
     fn custom_command_gets_title_and_body_as_arguments() {
         let n = Notice {
             title: "t".into(),
+            subtitle: String::new(),
             body: "b; rm -rf ~".into(),
         };
         let argv = command_for(&n, Some(&["my-notify".to_owned(), "--urgent".to_owned()])).unwrap();
