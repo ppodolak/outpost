@@ -223,7 +223,7 @@ fn local_time(ts: i64) -> String {
 }
 
 /// JSON contract (ADR-0011): timestamps as ISO-8601 UTC strings.
-fn to_json<T: serde::Serialize>(v: &T) -> Value {
+pub fn to_json<T: serde::Serialize>(v: &T) -> Value {
     fn walk(v: &mut Value) {
         match v {
             Value::Object(map) => {
@@ -594,6 +594,85 @@ pub async fn status(
         println!("{name}  ({})", user_name(src.snap(), &me));
     }
     Ok(())
+}
+
+/// `outpost watch`: live events as NDJSON on stdout until interrupted
+/// (ADR-0013). Hooks from config run for the same events.
+pub async fn watch(types: Vec<String>, demo: bool, profile: Option<&str>) -> Result<()> {
+    use tokio::sync::mpsc;
+    let config = outpost_core::config::load()?;
+    let hooks = crate::events::Hooks::new(crate::events::load_hooks(&config.hooks)?);
+    if let Some(bad) = types
+        .iter()
+        .find(|t| !crate::events::KINDS.contains(&t.as_str()))
+    {
+        return Err(Error::Config(format!(
+            "unknown event type `{bad}`; known: {}",
+            crate::events::KINDS.join(", ")
+        )));
+    }
+    let (cmd_tx, cmd_rx) = mpsc::channel::<Command>(8);
+    let (ev_tx, mut ev_rx) = mpsc::channel::<Event>(256);
+    let (err_tx, mut err_rx) = mpsc::channel::<String>(8);
+    let mut snap = match Source::open(demo, profile).await? {
+        Source::Demo(s) => {
+            tokio::spawn(outpost_core::demo::run(s.clone(), cmd_rx, ev_tx));
+            s
+        }
+        Source::Live(l) => {
+            let s = l.snapshot().clone();
+            tokio::spawn(l.run(cmd_rx, ev_tx, err_tx));
+            s
+        }
+    };
+    eprintln!(
+        "watching {} event types; ctrl-c stops",
+        if types.is_empty() {
+            "all".to_owned()
+        } else {
+            types.join(", ")
+        }
+    );
+    let _keep_backend_alive = cmd_tx;
+    loop {
+        tokio::select! {
+            Some(e) = ev_rx.recv() => {
+                let kinds = crate::events::kinds(&e, &snap);
+                if let Some(v) = crate::events::envelope(&e, &kinds) {
+                    if types.is_empty() || kinds.iter().any(|k| types.iter().any(|t| t == k)) {
+                        use std::io::Write;
+                        let mut out = std::io::stdout().lock();
+                        // A closed pipe (`| head`) ends the watch quietly.
+                        if writeln!(out, "{v}").and_then(|_| out.flush()).is_err() {
+                            return Ok(());
+                        }
+                    }
+                    hooks.fire(&kinds, &v);
+                }
+                apply_to_snapshot(&mut snap, e);
+            }
+            Some(msg) = err_rx.recv() => eprintln!("{msg}"),
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+        }
+    }
+}
+
+/// Keeps the "before" state the classifier needs up to date.
+fn apply_to_snapshot(snap: &mut Snapshot, e: Event) {
+    match e {
+        Event::MessageCreated(m) => snap
+            .messages
+            .entry(m.channel_id.clone())
+            .or_default()
+            .push(m),
+        Event::TicketUpdated(t) => match snap.tickets.iter_mut().find(|x| x.id == t.id) {
+            Some(slot) => *slot = t,
+            None => snap.tickets.push(t),
+        },
+        Event::ChannelsUpdated(c) => snap.channels = c,
+        Event::Resynced(s) => *snap = s,
+        _ => {}
+    }
 }
 
 pub async fn unread(demo: bool, profile: Option<&str>, json: bool) -> Result<()> {

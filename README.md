@@ -76,6 +76,7 @@ outpost desk note <id> "internal text"
 outpost desk tag <id> +billing -vip
 outpost desk set <id> --status closed --assign me
 outpost search "rollback" [--desk]
+outpost watch [--types mention,dm,desk.assigned]   # live events, one JSON per line
 ```
 
 Exit codes: 0 ok, 2 usage, 3 not signed in, 4 not found or ambiguous,
@@ -117,6 +118,16 @@ shows you as do not disturb.
 enabled = true
 quiet_hours = "22:00-08:00"
 # command = ["my-notifier", "--urgent"]   # gets title and body as arguments
+```
+
+Hooks run your programs on events, from the full-screen client and from
+`outpost watch`, with the event JSON (the same line `watch` prints) on stdin,
+10 s each, 4 at a time. They are refused if others can write to the config file.
+
+```toml
+[[hooks]]
+on = ["mention", "dm", "desk.assigned"]   # also: message.created, thread.reply, ticket.updated, typing, presence, _resync
+run = ["/usr/local/bin/page-me"]
 ```
 
 Images use the terminal's graphics protocol (kitty, iTerm2, sixel) when

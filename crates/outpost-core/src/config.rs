@@ -7,6 +7,9 @@ use serde::Deserialize;
 
 use crate::{Error, Result, paths};
 
+/// Raw TOML, for sections a client validates itself (`[[hooks]]`).
+pub use toml::Value as TomlValue;
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -18,6 +21,9 @@ pub struct Config {
     pub keys: BTreeMap<String, String>,
     #[serde(default)]
     pub notifications: Notifications,
+    /// `[[hooks]]`, validated by the client that runs them (ADR-0013).
+    #[serde(default)]
+    pub hooks: Vec<toml::Value>,
 }
 
 /// `[notifications]` (ADR-0013).

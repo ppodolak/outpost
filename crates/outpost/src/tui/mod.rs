@@ -151,9 +151,14 @@ async fn run(
         crossterm::event::EnableBracketedPaste,
         crossterm::event::EnableFocusChange
     );
-    let notifier = outpost_core::config::load()
-        .ok()
-        .and_then(|c| c.notifications.command);
+    let config = outpost_core::config::load().unwrap_or_default();
+    let notifier = config.notifications.command.clone();
+    let hooks = crate::events::Hooks::new(crate::events::load_hooks(&config.hooks).unwrap_or_else(
+        |e| {
+            app.flash = Some((format!("hooks disabled: {e}"), std::time::Instant::now()));
+            vec![]
+        },
+    ));
     let mut input = EventStream::new();
     let mut term = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
@@ -198,6 +203,12 @@ async fn run(
                 vec![]
             }
             Some(ev) = events.recv() => {
+                if !hooks.is_empty() {
+                    let kinds = crate::events::kinds(&ev, &app.data);
+                    if let Some(v) = crate::events::envelope(&ev, &kinds) {
+                        hooks.fire(&kinds, &v);
+                    }
+                }
                 if let Some(c) = cache.as_mut()
                     && let Err(e) = c.apply(&ev)
                 {

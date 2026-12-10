@@ -27,3 +27,13 @@ waiting_since, assignee, tags: [name], unread, messages: [TicketMessage] }`
 
 **TicketMessage** `{ id, from, at, body, note, outgoing, to: [address], cc: [address],
 tags: [tag id] }`
+
+## `watch` and hooks
+
+One JSON object per line: `{ type, kinds, at, … }`. `type` is the first of
+`kinds`; `kinds` adds what the event means for you (`mention`, `dm`,
+`thread.reply`, `desk.assigned`). Payload by type: `message.*` → `message`
+(Message), `message.deleted` → `channel_id`, `message_id`; `ticket.updated` →
+`ticket`; `typing` → `channel_id`, `thread_root`, `user_id`; `presence` →
+`user_id`, `presence`; `channels.updated` → `channels`; `_resync` → after a
+reconnect, events while away may be missing.

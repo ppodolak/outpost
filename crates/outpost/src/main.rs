@@ -1,4 +1,5 @@
 mod cli;
+mod events;
 mod tui;
 
 use std::io::{BufRead, IsTerminal, Write};
@@ -40,6 +41,12 @@ enum Cmd {
     },
     /// Unread conversations across chat and desk.
     Unread,
+    /// Print live events as JSON lines until interrupted; `[[hooks]]` run too.
+    Watch {
+        /// Only these event types (comma-separated), e.g. mention,dm,desk.assigned.
+        #[arg(long, value_delimiter = ',')]
+        types: Vec<String>,
+    },
     /// Show your availability, or `status set online|away|dnd|invisible`.
     Status {
         #[command(subcommand)]
@@ -161,6 +168,7 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Chat { cmd } => cli::chat(cmd, demo, profile, json).await,
         Cmd::Desk { cmd } => cli::desk(cmd, demo, profile, json).await,
         Cmd::Unread => cli::unread(demo, profile, json).await,
+        Cmd::Watch { types } => cli::watch(types, demo, profile).await,
         Cmd::Status { cmd } => {
             let set = cmd.map(|StatusCmd::Set { state }| state);
             cli::status(set, demo, profile, json).await
