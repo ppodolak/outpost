@@ -1,6 +1,7 @@
 //! Typed operations generated from `graphql/operations/*.graphql` against the
 //! committed, pruned `graphql/schema.graphql` (ADR-0016). A field the schema
-//! lacks fails the build, not the user.
+//! lacks fails the build, not the user. Read queries skip `None` variables;
+//! mutations send `null` explicitly, where it can mean "clear".
 
 #![allow(clippy::all, missing_docs)]
 
@@ -95,7 +96,10 @@ pub struct EditMessage;
     schema_path = "../../graphql/schema.graphql",
     query_path = "../../graphql/operations/HelpdeskChannels.graphql",
     response_derives = "Debug, Clone",
-    variables_derives = "Debug, Clone"
+    variables_derives = "Debug, Clone",
+    // Unset filters are left out: Inbox reads an explicit `null` as "equals null"
+    // (`status: null` returned no help desk conversations at all).
+    skip_serializing_none
 )]
 pub struct HelpdeskChannels;
 
@@ -104,7 +108,10 @@ pub struct HelpdeskChannels;
     schema_path = "../../graphql/schema.graphql",
     query_path = "../../graphql/operations/HelpdeskConversations.graphql",
     response_derives = "Debug, Clone",
-    variables_derives = "Debug, Clone"
+    variables_derives = "Debug, Clone",
+    // Unset filters are left out: Inbox reads an explicit `null` as "equals null"
+    // (`status: null` returned no help desk conversations at all).
+    skip_serializing_none
 )]
 pub struct HelpdeskConversations;
 
@@ -131,7 +138,10 @@ pub struct Me;
     schema_path = "../../graphql/schema.graphql",
     query_path = "../../graphql/operations/Messages.graphql",
     response_derives = "Debug, Clone",
-    variables_derives = "Debug, Clone"
+    variables_derives = "Debug, Clone",
+    // Unset filters are left out: Inbox reads an explicit `null` as "equals null"
+    // (`status: null` returned no help desk conversations at all).
+    skip_serializing_none
 )]
 pub struct Messages;
 
@@ -149,7 +159,10 @@ pub struct PinMessage;
     schema_path = "../../graphql/schema.graphql",
     query_path = "../../graphql/operations/SearchMessages.graphql",
     response_derives = "Debug, Clone",
-    variables_derives = "Debug, Clone"
+    variables_derives = "Debug, Clone",
+    // Unset filters are left out: Inbox reads an explicit `null` as "equals null"
+    // (`status: null` returned no help desk conversations at all).
+    skip_serializing_none
 )]
 pub struct SearchMessages;
 
@@ -185,7 +198,10 @@ pub struct UnpinMessage;
     schema_path = "../../graphql/schema.graphql",
     query_path = "../../graphql/operations/Users.graphql",
     response_derives = "Debug, Clone",
-    variables_derives = "Debug, Clone"
+    variables_derives = "Debug, Clone",
+    // Unset filters are left out: Inbox reads an explicit `null` as "equals null"
+    // (`status: null` returned no help desk conversations at all).
+    skip_serializing_none
 )]
 pub struct Users;
 
@@ -212,7 +228,10 @@ pub struct MarkTicketRead;
     schema_path = "../../graphql/schema.graphql",
     query_path = "../../graphql/operations/AllTags.graphql",
     response_derives = "Debug, Clone",
-    variables_derives = "Debug, Clone"
+    variables_derives = "Debug, Clone",
+    // Unset filters are left out: Inbox reads an explicit `null` as "equals null"
+    // (`status: null` returned no help desk conversations at all).
+    skip_serializing_none
 )]
 pub struct AllTags;
 
@@ -264,6 +283,16 @@ mod tests {
         });
         let v = serde_json::to_value(&body).unwrap();
         assert_eq!(v["variables"]["type"], "Chat");
+        // Read queries leave unset filters out instead of sending null.
+        let q = HelpdeskConversations::build_query(helpdesk_conversations::Variables {
+            status: None,
+            limit: 3,
+            next_cursor: None,
+            channel: None,
+        });
+        let qv = serde_json::to_value(&q).unwrap();
+        assert!(qv["variables"].get("status").is_none(), "{qv}");
+        assert_eq!(qv["variables"]["limit"], 3);
         assert_eq!(v["operationName"], "CreateMessage");
     }
 }

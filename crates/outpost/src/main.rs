@@ -112,6 +112,13 @@ enum ConfigCmd {
 
 #[derive(Subcommand)]
 enum DebugCmd {
+    /// Run one GraphQL query as the signed-in user and print the raw `data`.
+    Graphql {
+        query: String,
+        /// Variables as JSON.
+        #[arg(long, default_value = "{}")]
+        vars: String,
+    },
     /// Show the stored access token's claims (never the token itself).
     Token,
     /// Print live socket events as NDJSON until interrupted.
@@ -227,6 +234,19 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Debug {
             cmd: DebugCmd::Token,
         } => debug_token(&resolve(profile)?).await,
+        Cmd::Debug {
+            cmd: DebugCmd::Graphql { query, vars },
+        } => {
+            let vars: serde_json::Value =
+                serde_json::from_str(&vars).map_err(|e| Error::Config(format!("--vars: {e}")))?;
+            let api = graphql::Api::new(outpost_core::http_client(), resolve(profile)?);
+            let data = api.execute(&query, vars).await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&data).map_err(anyhow::Error::from)?
+            );
+            Ok(())
+        }
         Cmd::Debug {
             cmd: DebugCmd::Socket,
         } => debug_socket(&resolve(profile)?).await,
