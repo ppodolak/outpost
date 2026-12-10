@@ -132,6 +132,7 @@ pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
         thread_root: opt(&m["threadId"]).filter(|t| t != &s(&m["_id"])),
         edited: m["status"] == "Edited",
         pinned: m["isPinned"] == true,
+        mentions_me: false,
     }
 }
 
@@ -263,6 +264,8 @@ pub enum Decoded {
     RefetchThread {
         channel_id: Id,
         root_id: Id,
+        /// The new reply @mentions you.
+        mentions_me: bool,
     },
     /// A help desk conversation changed status, assignee or messages.
     RefreshTicket(Id),
@@ -297,6 +300,10 @@ pub fn decode(
             let conv = s(arg(0));
             let msg = arg(1);
             let action = arg(2).as_str().unwrap_or("");
+            // Mentions travel as user ids (or "all"); the text only says @username.
+            let mentions_me = msg["mentions"]
+                .as_array()
+                .is_some_and(|l| l.iter().any(|v| v == me || v == "all"));
             if is_ticket(&conv) {
                 return vec![Decoded::RefreshTicket(conv)];
             }
@@ -308,6 +315,7 @@ pub fn decode(
                         return vec![Decoded::RefetchThread {
                             channel_id: conv,
                             root_id: root,
+                            mentions_me: mentions_me && action == "CreateMessage",
                         }];
                     }
                     let m = Message {
@@ -329,6 +337,7 @@ pub fn decode(
                         thread_root: None,
                         edited: action == "MessageEdited",
                         pinned: false,
+                        mentions_me: mentions_me && action == "CreateMessage",
                     };
                     if m.id.is_empty() {
                         return vec![];
@@ -1131,6 +1140,7 @@ impl Live {
             Decoded::RefetchThread {
                 channel_id,
                 root_id,
+                mentions_me,
             } => {
                 let replies: Vec<Message> = self
                     .history(&channel_id, Some(root_id.clone()))
@@ -1146,6 +1156,10 @@ impl Live {
                         list.push(r.clone());
                         out.push(Event::MessageCreated(r));
                     }
+                }
+                // The event was for the newest reply; the mention belongs to it.
+                if let Some(Event::MessageCreated(r)) = out.last_mut() {
+                    r.mentions_me = mentions_me;
                 }
                 if let Some(root) = list.iter_mut().find(|x| x.id == root_id) {
                     root.reply_count += out.len() as u32;
@@ -1452,6 +1466,45 @@ mod tests {
             matches!(&created[..], [Decoded::Event(Event::MessageCreated(m))] if m.id == "m9" && m.author_id == "u1" && m.text == "yo")
         );
 
+        // Mentions come as ids: you, or @all.
+        for (ids, want) in [
+            (json!(["me"]), true),
+            (json!(["all"]), true),
+            (json!(["u2"]), false),
+        ] {
+            let got = decode(
+                "ConversationUpdated",
+                &[
+                    json!("c1"),
+                    json!({"id": "x", "from": "u2", "content": "@pawel hi", "mentions": ids}),
+                    json!("CreateMessage"),
+                ],
+                "me",
+                none,
+            );
+            assert!(
+                matches!(&got[..], [Decoded::Event(Event::MessageCreated(m))] if m.mentions_me == want),
+                "{got:?}"
+            );
+            let thread = decode(
+                "ConversationUpdated",
+                &[
+                    json!("c1"),
+                    json!({"id": "x", "threadId": "m1", "mentions": ["me"]}),
+                    json!("CreateMessage"),
+                ],
+                "me",
+                none,
+            );
+            assert!(matches!(
+                &thread[..],
+                [Decoded::RefetchThread {
+                    mentions_me: true,
+                    ..
+                }]
+            ));
+        }
+
         let reply = decode(
             "ConversationUpdated",
             &[
@@ -1463,7 +1516,7 @@ mod tests {
             none,
         );
         assert!(
-            matches!(&reply[..], [Decoded::RefetchThread { channel_id, root_id }] if channel_id == "c1" && root_id == "m1")
+            matches!(&reply[..], [Decoded::RefetchThread { channel_id, root_id, .. }] if channel_id == "c1" && root_id == "m1")
         );
 
         let desk = decode(

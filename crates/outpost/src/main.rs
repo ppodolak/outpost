@@ -112,6 +112,8 @@ enum ConfigCmd {
 
 #[derive(Subcommand)]
 enum DebugCmd {
+    /// Show a test desktop notification the way the TUI does.
+    Notify,
     /// Run one GraphQL query as the signed-in user and print the raw `data`.
     Graphql {
         query: String,
@@ -234,6 +236,39 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Debug {
             cmd: DebugCmd::Token,
         } => debug_token(&resolve(profile)?).await,
+        Cmd::Debug {
+            cmd: DebugCmd::Notify,
+        } => {
+            let cfg = outpost_core::config::load()?;
+            let n = tui::notify::Notice {
+                title: "outpost".into(),
+                body: "Notifications work.".into(),
+            };
+            let custom = cfg.notifications.command.as_deref();
+            match tui::notify::command_for(&n, custom) {
+                Some(argv) => {
+                    let st = std::process::Command::new(&argv[0])
+                        .args(&argv[1..])
+                        .status()?;
+                    println!("ran {} ({st})", argv[0]);
+                    if cfg!(target_os = "macos") && custom.is_none() {
+                        println!(
+                            "No banner? System Settings → Notifications → Script Editor: allow notifications.\n\
+                             (macOS shows notifications from osascript under Script Editor.) Also check Focus / Do Not Disturb."
+                        );
+                    }
+                }
+                None => println!(
+                    "no notifier found (install notify-send); outpost rings the terminal bell instead"
+                ),
+            }
+            if !cfg.notifications.enabled {
+                println!(
+                    "note: [notifications] enabled = false in your config, so the TUI sends none"
+                );
+            }
+            Ok(())
+        }
         Cmd::Debug {
             cmd: DebugCmd::Graphql { query, vars },
         } => {

@@ -43,6 +43,7 @@ fn msg(id: &str, channel: &str, author: &str, at: i64, text: &str) -> Message {
         thread_root: None,
         edited: false,
         pinned: false,
+        mentions_me: false,
     }
 }
 

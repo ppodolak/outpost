@@ -75,6 +75,9 @@ pub struct Message {
     pub edited: bool,
     #[serde(default)]
     pub pinned: bool,
+    /// The author @mentioned you (or @all). Known from live events only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mentions_me: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

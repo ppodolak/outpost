@@ -53,7 +53,7 @@ pub fn kinds(e: &Event, snap: &Snapshot) -> Vec<&'static str> {
                 {
                     k.push("dm");
                 }
-                if m.text.contains(&format!("@{name}")) {
+                if m.mentions_me || m.text.contains(&format!("@{name}")) {
                     k.push("mention");
                 }
                 let root_mine = m.thread_root.as_ref().is_some_and(|r| {

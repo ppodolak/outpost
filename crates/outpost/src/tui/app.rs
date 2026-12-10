@@ -2114,7 +2114,7 @@ impl App {
             let visible = self.focused
                 && self.tab == Tab::Chat
                 && self.current_channel().is_some_and(|c| c.id == m.channel_id);
-            if (direct || reply_to_me || m.text.contains(&me_tag)) && !visible {
+            if (direct || reply_to_me || m.mentions_me || m.text.contains(&me_tag)) && !visible {
                 let who = self.user_name(&m.author_id).to_owned();
                 let title = match (&channel, direct, reply_to_me) {
                     (_, true, _) => who,
