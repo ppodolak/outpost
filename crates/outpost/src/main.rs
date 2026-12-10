@@ -159,6 +159,7 @@ fn long_version() -> &'static str {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    outpost_core::init_tls();
     let cli = Cli::parse();
     match run(cli).await {
         Ok(()) => ExitCode::SUCCESS,
