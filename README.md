@@ -97,7 +97,9 @@ outpost whoami
 outpost                  # full-screen client for the signed-in profile
 ```
 
-A profile needs `api_url`, `auth_issuer` and `client_id`. Inbox's mobile
+Production is built in, so `outpost login` works without a config file. Other
+environments are profiles in config.toml; a profile needs `api_url`,
+`auth_issuer` and `client_id`. Inbox's mobile
 client is public, so no secret is needed (ADR-0017); for a confidential client
 use `outpost login --secret`, `OUTPOST_CLIENT_SECRET` or
 `client_secret_command`, never the config file.

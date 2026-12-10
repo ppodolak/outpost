@@ -104,6 +104,22 @@ pub struct Resolved {
     pub profile: Profile,
 }
 
+/// Built-in profiles (ADR-0007): Inbox production, signing in with its
+/// public `inbox-mobile` client (ADR-0017). Override by defining the same
+/// profile name in config.toml.
+fn builtin(name: &str) -> Option<Profile> {
+    match name {
+        "prod" => Some(Profile {
+            api_url: "https://api.inbox.elasticemail.com".into(),
+            auth_issuer: "https://auth.inbox.elasticemail.com/application/o/inbox-mobile/".into(),
+            client_id: "rUYahnS32erAgBrpfBOvxjarTzN40FlhUXZX22jF".into(),
+            client_secret_command: None,
+            client_secret: None,
+        }),
+        _ => None,
+    }
+}
+
 pub fn config_path() -> PathBuf {
     std::env::var_os("OUTPOST_CONFIG")
         .filter(|v| !v.is_empty())
@@ -139,14 +155,19 @@ impl Config {
             .or(self.default_profile.as_deref())
             .unwrap_or("prod")
             .to_owned();
-        // ponytail: no built-in profiles until the environment URLs are confirmed (ADR-0007).
-        let profile = self.profiles.get(&name).cloned().ok_or_else(|| {
-            Error::Config(format!(
-                "profile `{name}` is not defined; add [profiles.{name}] with api_url, \
+        // A profile in config.toml wins; otherwise a built-in one (ADR-0007).
+        let profile = self
+            .profiles
+            .get(&name)
+            .cloned()
+            .or_else(|| builtin(&name))
+            .ok_or_else(|| {
+                Error::Config(format!(
+                    "profile `{name}` is not defined; add [profiles.{name}] with api_url, \
                  auth_issuer and client_id to {}",
-                config_path().display()
-            ))
-        })?;
+                    config_path().display()
+                ))
+            })?;
         if profile.client_secret.is_some() {
             return Err(Error::Config(format!(
                 "profile `{name}`: `client_secret` in the config file is refused, config files \
@@ -186,10 +207,22 @@ client_id = "abc"
             c.resolve_with(Some("staging"), Some("local")).unwrap().name,
             "staging"
         );
+        // `prod` is built in; an unknown name is an error.
+        assert_eq!(
+            c.resolve_with(Some("prod"), None)
+                .unwrap()
+                .profile
+                .client_id,
+            "rUYahnS32erAgBrpfBOvxjarTzN40FlhUXZX22jF"
+        );
         assert!(matches!(
-            c.resolve_with(Some("prod"), None),
+            c.resolve_with(Some("nope"), None),
             Err(Error::Config(_))
         ));
+        assert_eq!(
+            Config::default().resolve_with(None, None).unwrap().name,
+            "prod"
+        );
     }
 
     #[test]

@@ -80,3 +80,11 @@ max_age_days = 90
   staging and prod data never mix.
 - Final production/staging URLs are filled in when the authentik providers
   are confirmed. A `client_secret` key is refused (ADR-0004).
+
+## Update 2026-12-10
+
+`prod` is built in: `https://api.inbox.elasticemail.com`, issuer
+`https://auth.inbox.elasticemail.com/application/o/inbox-mobile/`, the public
+`inbox-mobile` client (ADR-0017). `outpost login` needs no config file; a
+`[profiles.prod]` section overrides it. `staging` and `local` are not built in
+until their client ids are known.
