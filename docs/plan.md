@@ -90,9 +90,9 @@ typing notices (throttled, stopped on send) and typing shown per channel and per
 `chat send/react/edit/delete/pin` and `status [set …]` done; `$EDITOR`
 composer (`ctrl-e`, `:e`); `tab` completion of `@person`, `#channel`,
 `:emoji:`; outbox: sends that fail offline are retried after reconnect with
-the same `clientMessageId` (verified once-only against a fake server). Not
-yet: the outbox lives in memory, and in the SQLite `outbox`
-table, so it survives quitting (verified across a restart).
+the same `clientMessageId` (verified once-only against a fake server), and
+kept in the SQLite `outbox` table, so it survives quitting (verified across
+a restart).
 
 Accept: every Team Chat MVP feature in ADR-0001 works from TUI and command;
 send while offline queues and delivers on reconnect exactly once; drafts
