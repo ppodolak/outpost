@@ -316,6 +316,8 @@ jobs:
 
             export PATH="/home/linuxbrew/.linuxbrew/bin:$PATH"
             brew update
+            # terminal-notifier is macOS-only; dist writes the dependency for every platform (edited by hand, allow-dirty).
+            sed -i 's/^  depends_on "terminal-notifier"$/  on_macos do\n    depends_on "terminal-notifier"\n  end/' "Formula/${filename}"
             # We avoid reformatting user-provided data such as the app description and homepage.
             brew style --except-cops FormulaAudit/Homepage,FormulaAudit/Desc,FormulaAuditStrict --fix "Formula/${filename}" || true
 

@@ -17,7 +17,13 @@ install-path = "~/.local/bin"
 hosting = "github"
 # Whether to install an updater program
 install-updater = false
+# release.yml is edited by hand: the Homebrew job makes terminal-notifier macOS-only.
+allow-dirty = ["ci"]
 # Homebrew formula published to this tap on release (needs the HOMEBREW_TAP_TOKEN secret, ADR-0012)
 tap = "ppodolak/homebrew-tap"
 publish-jobs = ["homebrew"]
 # The build is static on Linux (rustls, bundled SQLite); no glibc builds.
+
+# Notifications with the sender's picture on macOS (osascript cannot show one).
+[dist.dependencies.homebrew]
+terminal-notifier = { stage = ["run"], targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"] }

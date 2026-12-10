@@ -123,7 +123,10 @@ API key (Settings → API keys): set `OUTPOST_API_KEY`, or `api_key_command =
 Notifications for mentions, direct messages, replies to your threads and
 tickets assigned to you go to Notification Center (macOS) or `notify-send`
 (Linux), or ring the terminal bell. `:dnd 1h` / `:dnd off` silences them and
-shows you as do not disturb.
+shows you as do not disturb. The sender's picture shows with `terminal-notifier` on
+macOS (installed with the Homebrew formula; otherwise `brew install
+terminal-notifier`) and with `notify-send` on Linux. `outpost debug notify`
+sends a test.
 
 ```toml
 [notifications]
