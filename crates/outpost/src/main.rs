@@ -362,7 +362,9 @@ async fn debug_token(r: &Resolved) -> Result<()> {
     println!("iss        {}", show("iss"));
     println!("aud        {}", show("aud"));
     println!("azp        {}", show("azp"));
-    println!("expected   aud = {}", r.profile.client_id);
+    if r.profile.login == outpost_core::config::LoginMethod::Oidc {
+        println!("expected   aud = {}", r.profile.client_id);
+    }
     println!("email      {}", show("email"));
     println!("preferred_username {}", show("preferred_username"));
     println!("scope      {}", show("scope"));

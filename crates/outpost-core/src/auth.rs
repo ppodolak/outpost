@@ -564,15 +564,20 @@ pub async fn login_handoff(
         eprintln!("Open this address in a browser to sign in:\n\n  {url}\n");
     }
     eprintln!(
-        "After signing in, the page says \"Returning to the Inbox app…\". Copy its \"open it manually\"\n\
-         link (right-click → Copy Link) and paste it here within a minute, then press Enter:"
+        "After signing in, the page says \"Returning to the Inbox app…\". If the browser offers to open\n\
+         Inbox, decline. Right-click \"open it manually\" → Copy Link: outpost picks it up from the\n\
+         clipboard (or paste it here and press Enter). The link works for one minute."
     );
-    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
-        return Err(Error::Config(
-            "`outpost login` needs a terminal to paste the sign-in link into".into(),
-        ));
-    }
-    let code = parse_handoff_code(&read_pasted_line().await?)?;
+    let tty = std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let before = read_clipboard().await.unwrap_or_default();
+    let code = tokio::select! {
+        line = read_pasted_line(), if tty => parse_handoff_code(&line?)?,
+        code = watch_clipboard_for_code(before) => code,
+        _ = tokio::time::sleep(LOGIN_TIMEOUT) => {
+            return Err(Error::Config("timed out waiting for the sign-in link".into()));
+        }
+    };
+    eprintln!("Got the sign-in link.");
     let resp = http
         .get(format!("{api}/native/consume"))
         .query(&[
@@ -602,6 +607,45 @@ pub async fn login_handoff(
         refresh_token: t.refresh_token,
         expires_at: now() + t.expires_in.unwrap_or(300),
     })
+}
+
+/// The clipboard as text: `pbpaste` on macOS, `wl-paste` or `xclip` on Linux.
+async fn read_clipboard() -> Option<String> {
+    let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("pbpaste", &[])
+    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        ("wl-paste", &["--no-newline"])
+    } else {
+        ("xclip", &["-selection", "clipboard", "-o"])
+    };
+    let out = tokio::process::Command::new(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .await
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Waits until the clipboard holds a new `inbox://callback?code=…` link.
+/// Only text in exactly that shape is used; anything else is ignored.
+async fn watch_clipboard_for_code(before: String) -> String {
+    loop {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let Some(now) = read_clipboard().await else {
+            continue;
+        };
+        let now = now.trim();
+        if now != before.trim()
+            && now.starts_with("inbox://")
+            && let Ok(code) = parse_handoff_code(now)
+        {
+            return code;
+        }
+    }
 }
 
 /// The hand-off code from what was pasted: the `inbox://callback?code=…` link,

@@ -47,16 +47,44 @@ pub async fn save_tokens(profile: &str, tokens: &Tokens) -> Result<()> {
 
 // Keyring calls block (and on Linux may drive their own D-Bus runtime), so
 // they always run on the blocking pool.
+/// What this process already read or wrote, so the keychain is asked once
+/// per run, not on every API call (each keychain read can mean a password
+/// prompt on macOS).
+fn memo() -> &'static std::sync::Mutex<std::collections::HashMap<String, Option<String>>> {
+    static MEMO: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, Option<String>>>,
+    > = std::sync::OnceLock::new();
+    MEMO.get_or_init(Default::default)
+}
+
 pub async fn load(account: String) -> Result<Option<String>> {
-    blocking(move || load_sync(&account)).await
+    if let Some(v) = memo().lock().ok().and_then(|m| m.get(&account).cloned()) {
+        return Ok(v);
+    }
+    let key = account.clone();
+    let v = blocking(move || load_sync(&account)).await?;
+    if let Ok(mut m) = memo().lock() {
+        m.insert(key, v.clone());
+    }
+    Ok(v)
 }
 
 pub async fn save(account: String, value: String) -> Result<()> {
-    blocking(move || save_sync(&account, &value)).await
+    let (key, val) = (account.clone(), value.clone());
+    blocking(move || save_sync(&account, &value)).await?;
+    if let Ok(mut m) = memo().lock() {
+        m.insert(key, Some(val));
+    }
+    Ok(())
 }
 
 pub async fn delete(account: String) -> Result<()> {
-    blocking(move || delete_sync(&account)).await
+    let key = account.clone();
+    blocking(move || delete_sync(&account)).await?;
+    if let Ok(mut m) = memo().lock() {
+        m.insert(key, None);
+    }
+    Ok(())
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
