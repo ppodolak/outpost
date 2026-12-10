@@ -192,7 +192,8 @@ Additional suggestions not yet decided (candidates for later ADRs):
   (named lists of channels and DMs, shown first, j/k follow them) and `[searches]` in the palette.
 - **tmux/status-line integration:** done: `outpost unread --cache --format '…'` (the TUI
   writes unread state to the cache every 5 s).
-- **Mark-as-read policy options** (on view / on scroll to bottom / manual).
+- **Mark-as-read policy options** — **done (2026-12-10):** `[ui] mark_read = "open" | "manual"`
+  and `:read`. "On scroll to bottom" left out: channels open at the bottom, so it would equal "open".
 
 ## Risks
 

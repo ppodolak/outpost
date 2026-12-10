@@ -229,6 +229,8 @@ pub struct App {
     pub sections: Vec<outpost_core::config::SidebarSection>,
     /// `[searches]` from config.
     pub searches: std::collections::BTreeMap<String, String>,
+    /// `[ui] mark_read`.
+    pub mark_read: outpost_core::config::MarkRead,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -307,6 +309,7 @@ impl App {
             profiles: Vec::new(),
             sections: Vec::new(),
             searches: Default::default(),
+            mark_read: Default::default(),
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -499,6 +502,11 @@ impl App {
         }
     }
 
+    pub fn with_mark_read(mut self, m: outpost_core::config::MarkRead) -> Self {
+        self.mark_read = m;
+        self
+    }
+
     pub fn with_layout(
         mut self,
         sections: Vec<outpost_core::config::SidebarSection>,
@@ -588,6 +596,13 @@ impl App {
                 label: format!("Set status: {label}"),
                 hint: "action".into(),
                 action: Action::SetPresence(presence),
+            });
+        }
+        if self.tab == Tab::Chat {
+            items.push(PaletteItem {
+                label: "Mark this channel read".into(),
+                hint: ":read".into(),
+                action: Action::MarkRead,
             });
         }
         for (name, query) in &self.searches {
@@ -1267,6 +1282,13 @@ impl App {
             (Some("pins"), _) => return self.apply(Action::ShowPins),
             (Some("dnd"), arg) => return self.dnd(arg),
             (Some("remind"), arg) => return self.remind(arg),
+            (Some("read"), _) => {
+                let cmds = self.mark_channel_read_now();
+                if cmds.is_empty() {
+                    return self.say("nothing unread here".into());
+                }
+                return cmds;
+            }
             // Any reaction, including the organisation's own emoji: `:react :frytka:` or `:react 🎉`.
             (Some("react"), Some(emoji)) => {
                 if let Some(m) = self.selected_message() {
@@ -1475,6 +1497,7 @@ impl App {
                 }
             }
             Action::RunSearch(q) => return self.run_search(q),
+            Action::MarkRead => return self.run_command("read"),
             Action::CommandLine => {
                 self.cmdline.clear();
                 self.mode = Mode::Command;
@@ -1783,7 +1806,16 @@ impl App {
         cmds
     }
 
+    /// Opening a channel: marks it read unless `[ui] mark_read = "manual"`.
     fn mark_channel_read(&mut self) -> Vec<Command> {
+        if self.mark_read == outpost_core::config::MarkRead::Manual {
+            return vec![];
+        }
+        self.mark_channel_read_now()
+    }
+
+    /// `:read`: marks the open channel read whatever the setting.
+    fn mark_channel_read_now(&mut self) -> Vec<Command> {
         let Some(c) = self.data.channels.get_mut(self.channel) else {
             return vec![];
         };
@@ -2859,6 +2891,25 @@ mod tests {
             .unwrap();
         a.apply(item.action);
         assert_eq!(a.search_request.as_deref(), Some("invoice"));
+    }
+
+    #[test]
+    fn manual_mark_read_waits_for_read_command() {
+        let mut a = app().with_mark_read(outpost_core::config::MarkRead::Manual);
+        a.on_key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        typed(&mut a, "sprt");
+        let cmds = a.on_key(code(KeyCode::Enter));
+        assert_eq!(a.current_channel().unwrap().id, "support");
+        assert!(
+            !cmds.iter().any(|c| matches!(c, Command::MarkRead { .. })),
+            "{cmds:?}"
+        );
+        assert_eq!(a.current_channel().unwrap().unread, 2);
+        assert!(matches!(
+            &a.run_command("read")[..],
+            [Command::MarkRead { .. }]
+        ));
+        assert_eq!(a.current_channel().unwrap().unread, 0);
     }
 
     #[test]

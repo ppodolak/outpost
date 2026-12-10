@@ -61,6 +61,7 @@ pub async fn run_demo() -> Result<()> {
     let config = outpost_core::config::load()?;
     let keys = config.keys.clone();
     let mut app = App::new(snapshot, true)
+        .with_mark_read(config.ui.mark_read)
         .with_drafts(drafts)
         .with_layout(config.sidebar.clone(), config.searches.clone());
     app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
@@ -131,6 +132,7 @@ pub async fn run_live(resolved: Resolved) -> Result<()> {
     let config = outpost_core::config::load()?;
     let keys = config.keys.clone();
     let mut app = App::new(initial, false)
+        .with_mark_read(config.ui.mark_read)
         .with_drafts(drafts)
         .with_layout(config.sidebar.clone(), config.searches.clone());
     app.profiles = config.profiles.keys().cloned().collect();

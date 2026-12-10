@@ -59,6 +59,7 @@ pub enum Action {
     SetPresence(Presence),
     /// Run a saved search (`[searches]`).
     RunSearch(String),
+    MarkRead,
     OpenChannel(usize),
     OpenTicket(usize),
 }

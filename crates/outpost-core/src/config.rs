@@ -53,6 +53,17 @@ pub struct SidebarSection {
 pub struct Ui {
     /// `default`, `light`, `high-contrast`, or a file in `<config>/themes/<name>.toml`.
     pub theme: Option<String>,
+    /// `open` (default): opening a channel marks it read. `manual`: only `:read` does.
+    #[serde(default)]
+    pub mark_read: MarkRead,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MarkRead {
+    #[default]
+    Open,
+    Manual,
 }
 
 /// `[notifications]` (ADR-0013).

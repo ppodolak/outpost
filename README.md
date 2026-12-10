@@ -149,6 +149,9 @@ channels = ["#backend", "#incidents", "@Anna"]
 "failed deploys" = "deploy failed"
 ```
 
+Opening a channel marks it read. With `[ui] mark_read = "manual"` it stays
+unread until you run `:read` (or pick "Mark this channel read" in the palette).
+
 Colours follow your terminal's palette. `[ui] theme = "light"` or
 `"high-contrast"` remaps them; your own theme goes in
 `~/.config/outpost/themes/<name>.toml`:
