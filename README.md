@@ -1,188 +1,274 @@
 # outpost
 
-A terminal client for Inbox: team chat and the shared help desk in one
-keyboard-driven UI. macOS and Linux.
+**Inbox in your terminal.** Team chat and the shared help desk in one fast,
+keyboard-driven client for macOS and Linux, with a scriptable command line
+next to it.
 
-> Early development. Everything runs on built-in demo data (`--demo`). The
-> live connection is built and tested against a fake server; signing in to a
-> real Inbox needs a client id and secret from an admin (see `docs/plan.md`).
+[![CI](https://github.com/ppodolak/outpost/actions/workflows/ci.yml/badge.svg)](https://github.com/ppodolak/outpost/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/ppodolak/outpost)](https://github.com/ppodolak/outpost/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+
+```text
+  1 Activity 3 │ 2 Chat 3 │ 3 Desk 2 │                                              ● you  DEMO
+╭ Conversations ───────╮╭ #backend ────────────────────────────────────────────────────────────╮
+│Channels              ││ kasia · 17:11                                                        │
+│ # backend            ││   Grafana: reconnects dropped from 1.2k/h to 90/h 🎉                 │
+│ # general            ││   🎉 3                                                               │
+│ # support-team      2││   The fix in one place, retry with jitter:                           │
+│ # releases           ││                                                                      │
+│ ✦ milo               ││   ▎ rust                                                             │
+│                      ││   ▎ let delay = base * 2u32.pow(attempt).min(30);                    │
+│Direct messages       ││   ▎ sleep(delay + jitter()).await; // spread reconnects              │
+│ ● anna             1 ││                                                                      │
+│ ◐ piotr              ││   • before: 1.2k/h                                                   │
+│                      ││   • after: 90/h                                                      │
+│                      ││                                                                      │
+│                      ││▌piotr · 17:25                                                        │
+│                      ││▌  nice. Attaching the before/after export:                           │
+│                      ││▌  📷 reconnects-before-after.png · 239 KB                            │
+│                      ││▌  📄 grafana-export.csv · 18 KB                                      │
+│                      ││╭────────────────────────────────────────────────────────────────────╮│
+│                      │││› message #backend  (i to write, enter to send)                     ││
+│                      ││╰────────────────────────────────────────────────────────────────────╯│
+╰──────────────────────╯╰──────────────────────────────────────────────────────────────────────╯
+ NORMAL  i write · r thread · + react · enter thread                    ctrl-k palette · ? help
+```
+
+## Why outpost
+
+- **One place for both halves of Inbox.** Chat with your team and work the
+  help desk queue without switching windows. Activity collects mentions, DMs,
+  replies to your threads, assignments and reminders.
+- **Built for the keyboard.** Vim-style keys you can remap, a fuzzy command
+  palette (`ctrl-k`), and hints that show what a prefix key can do next.
+- **Looks right in a terminal.** Markdown with highlighted code, inline images
+  and GIFs (kitty, iTerm2, sixel, or half-blocks), threads, reactions, typing
+  and presence, HTML email shown as clean text.
+- **Help desk at full speed.** Triage longest-waiting first, reply and
+  reply-all with an editable To/Cc/Bcc header, forward, new email, internal
+  notes, tags, status and assignment. Every outgoing email asks before it sends.
+- **Scriptable.** Every action has a subcommand with `--json`. `outpost watch`
+  streams live events as JSON lines, and hooks run your programs when
+  something happens.
+- **Stays out of the way.** Desktop notifications with the sender and their
+  picture, quiet hours and do not disturb, drafts kept per conversation, and an
+  offline outbox that sends when you're back.
+- **One small binary.** Static on Linux; credentials live in the system
+  keychain.
 
 ## Install
 
-From the first release on (macOS and Linux, arm64 and x86_64; Linux binaries are static):
+macOS and Linux, Apple Silicon / arm64 and x86_64:
 
 ```sh
 brew install ppodolak/tap/outpost
-# or
+```
+
+Or the installer script, which puts `outpost` in `~/.local/bin`:
+
+```sh
 curl -LsSf https://github.com/ppodolak/outpost/releases/latest/download/outpost-installer.sh | sh
-# or, with Rust installed
+```
+
+Or from source, with Rust installed:
+
+```sh
 cargo install --git https://github.com/ppodolak/outpost outpost
 ```
 
-The installer puts `outpost` in `~/.local/bin`.
+## Quick start
 
-## Try it
+Look around first, with no account and made-up data:
 
 ```sh
-cargo run -- --demo
+outpost --demo
 ```
 
-No account needed. In the demo, a teammate types and posts every 25 seconds,
-and your messages, reactions and ticket actions apply locally.
+Then sign in to your Inbox and start the client:
 
-| Key | Does |
+```sh
+outpost login
+outpost
+```
+
+`outpost login` opens Inbox's normal sign-in in your browser. When the page
+says *"Returning to the Inbox app…"*, right-click **open it manually** and
+choose **Copy Link**. outpost picks the link up from the clipboard, so there's
+nothing to paste. The link works for one minute.
+
+> **Tip:** if the Inbox desktop app is installed, your browser may hand the
+> link to it instead. Sign in through Safari, which asks first, and decline
+> opening the app: `BROWSER="open -a Safari" outpost login`.
+
+`outpost whoami` shows who you're signed in as.
+
+## Using the client
+
+Press `?` for every key and `ctrl-k` for the palette. The essentials:
+
+**Getting around**
+
+| Key | |
 |---|---|
 | `1` `2` `3` | Activity, Chat, Desk |
-| `j` `k`, `h` `l`, `tab` | move, switch panes |
-| `enter` | open a channel, a thread, or jump from Activity |
-| `i`, then `enter` | write and send; `alt-enter` new line, `tab` completes `@person` `#channel` `:emoji:`, `ctrl-e` opens `$EDITOR` |
-| `r` | reply in thread |
-| `+` | react |
-| `e`, `dd`, `p` | edit / delete (asks) / pin your message; `Up` in an empty composer edits your last one |
-| `g p`, `:pins` | pinned messages |
+| `j` `k` · `h` `l` · `tab` | move, switch panes |
+| `enter` | open a channel or thread, jump from Activity |
 | `]u` | next unread conversation |
-| `c` `s` `O` `A` | Desk: close, snooze, reopen, assign to me |
-| `r`, `R`, `n` | Desk: reply / reply-all (To/Cc/Bcc header in `$EDITOR`) / internal note, then confirm |
-| `t` | Desk: tags |
-| `o`, `D` | open an attachment (image viewer, text preview) / save it to Downloads |
-| `/` | search messages |
-| `:attach <path>` | attach a file; dropping a file on the terminal works too |
-| `:paste-image` | attach the image on the clipboard |
-| `ctrl-z` | suspend to the shell; `fg` resumes |
-| `ctrl-k` | command palette: go to or do anything |
-| `g`, `]` | prefixes; a popup shows what can follow |
-| `?` | all keys |
-| `:profile <name>` | switch to another profile (account or environment) |
-| `:ai <question>` | ask the AI teammate (answers in its ✦ channel) |
-| `:dnd 1h`, `:dnd off` | do not disturb |
-| `:q` or `q` | quit |
+| `/` | search: local results at once, server results merged in |
+| `ctrl-k` | palette: channels, people, tickets, saved searches, actions |
+| `g` `]` | prefixes; a popup shows what can follow |
+| `ctrl-z` · `q` | suspend to the shell · quit |
 
-## Commands
+**Chat**
 
-Every command takes `--demo` (no account), `--profile <name>` and `--json`.
+| Key | |
+|---|---|
+| `i`, then `enter` | write and send · `alt-enter` new line · `ctrl-e` opens `$EDITOR` |
+| `tab` while writing | complete `@person`, `#channel`, `:emoji:` (your org's own emoji too) |
+| `r` | reply in thread |
+| `+` · `:react :name:` | react |
+| `e` · `dd` · `p` | edit · delete (asks) · pin your message |
+| `m` · `:remind 2h` | remind me: `30m`, `2h`, `1d`, `tomorrow`, `14:30`, `done` |
+| `o` · `D` | open an attachment (image viewer, text preview) · save to Downloads |
+| drop files | onto the terminal to attach them; `:paste-image` attaches the clipboard image |
+
+**Desk**
+
+| Key | |
+|---|---|
+| `r` · `R` · `n` | reply · reply-all · internal note (in `$EDITOR`, then confirm) |
+| `F` · `N` | forward the last email · new email |
+| `c` `s` `O` `A` | close · snooze · reopen · assign to me |
+| `t` | tags |
+
+**Commands**
+
+| | |
+|---|---|
+| `:dnd 1h` · `:dnd off` | do not disturb |
+| `:read` | mark the channel read (with `mark_read = "manual"`) |
+| `:ai <question>` | ask the AI teammate; it answers in its ✦ channel |
+| `:profile <name>` | switch account or environment |
+
+## Scripting
+
+Every command takes `--json`, `--profile <name>` and `--demo`.
 
 ```sh
 outpost chat channels [--unread]
 outpost chat read '#backend' [--limit 20] [--thread <id>]
-outpost chat send '@anna' "text"          # or pipe the body on stdin
+outpost chat send '@anna' "text"                 # or pipe the body on stdin
 outpost chat send '#backend' --attach report.pdf "here it is"
 outpost chat react '#backend' <message-id> tada [--remove]
-outpost chat edit '#backend' <message-id> "new text"
-outpost chat delete '#backend' <message-id> [--yes]
-outpost chat pin '#backend' <message-id> [--remove]
-outpost unread [--cache] [--format '✉ {mentions} · desk {desk}']   # --cache: no network, for tmux/prompts
-outpost status [set online|away|dnd|invisible]
+outpost chat edit | delete | pin '#backend' <message-id> …
+outpost chat remind '#backend' <message-id> 2h   # or tomorrow, 14:30, done
+
 outpost desk list [--status open|snoozed|closed|all]
 outpost desk read <id>
-outpost desk reply <id> "text"            # or pipe the body; --attach file
-outpost desk reply <id> --all --cc boss@acme.io "text"
+outpost desk reply <id> "text" [--all] [--to …] [--cc …] [--bcc …] [--attach file]
 outpost desk note <id> "internal text"
-outpost chat remind "#backend" <message-id> 2h   # or tomorrow, 14:30, done
-outpost watch --api-key --consumer my-bot   # help desk event log for bots, no sign-in (API key)
-outpost desk forward <message-id> --to boss@acme.io --comment "FYI"   # needs an API key
-outpost desk send --from support@acme.io --to jan@x.io --subject "Hi" "text"
 outpost desk tag <id> +billing -vip
 outpost desk set <id> --status closed --assign me
+outpost desk forward <message-id> --to boss@acme.io --comment "FYI"   # API key
+outpost desk send --from support@acme.io --to jan@x.io --subject "Hi" "text"   # API key
+
 outpost search "rollback" [--desk]
-outpost watch [--types mention,dm,desk.assigned]   # live events, one JSON per line
+outpost status [set online|away|dnd|invisible]
+outpost unread --cache --format '✉ {mentions} · desk {desk}'   # no network: tmux, prompts
+outpost watch [--types mention,dm,desk.assigned,reminder]      # live events, one JSON per line
+outpost watch --api-key [--consumer my-bot]                    # help desk event log for bots
 ```
 
-Exit codes: 0 ok, 2 usage, 3 not signed in, 4 not found or ambiguous,
-6 network, 1 anything else. JSON timestamps are ISO-8601 UTC.
+Exit codes: `0` ok · `1` error · `2` usage · `3` not signed in · `4` not found
+or ambiguous · `6` network. Timestamps in JSON are ISO-8601 UTC; the fields are
+documented in [`docs/json-output.md`](docs/json-output.md).
 
-## Sign in
-
-```sh
-outpost login            # authentik sign-in in the browser, back to the terminal
-                         # over SSH: open the printed address anywhere, paste
-                         # the address the browser ends on back into the terminal
-outpost login --device
-outpost whoami
-outpost                  # full-screen client for the signed-in profile
-```
-
-Production is built in, so `outpost login` works without a config file. Other
-environments are profiles in config.toml; a profile needs `api_url`,
-`auth_issuer` and `client_id`. Inbox's mobile
-client is public, so no secret is needed (ADR-0017); for a confidential client
-use `outpost login --secret`, `OUTPOST_CLIENT_SECRET` or
-`client_secret_command`, never the config file.
-
-Forwarding and new email use Inbox's public API, which takes an organization
-API key (Settings → API keys): set `OUTPOST_API_KEY`, or `api_key_command =
-["security", "find-generic-password", "-s", "inbox-api-key", "-w"]` in the profile.
-
-## Configuration
-
-`~/.config/outpost/config.toml` (or `$OUTPOST_CONFIG`):
-
-```toml
-[keys]
-"ctrl-p" = "palette"   # rebind
-"q" = "none"           # unbind
-```
-
-Notifications for mentions, direct messages, replies to your threads and
-tickets assigned to you go to Notification Center (macOS) or `notify-send`
-(Linux), or ring the terminal bell. `:dnd 1h` / `:dnd off` silences them and
-shows you as do not disturb. The sender's picture shows with `terminal-notifier` on
-macOS (installed with the Homebrew formula; otherwise `brew install
-terminal-notifier`) and with `notify-send` on Linux. `outpost debug notify`
-sends a test.
-
-```toml
-[notifications]
-enabled = true
-quiet_hours = "22:00-08:00"
-# command = ["my-notifier", "--urgent"]   # gets title and body as arguments
-```
-
-Your own sidebar sections sit above Channels and Direct messages, in the
-order you write them; saved searches show in the palette (`ctrl-k`):
-
-```toml
-[[sidebar]]
-name = "Work"
-channels = ["#backend", "#incidents", "@Anna"]
-
-[searches]
-"failed deploys" = "deploy failed"
-```
-
-Opening a channel marks it read. With `[ui] mark_read = "manual"` it stays
-unread until you run `:read` (or pick "Mark this channel read" in the palette).
-
-Colours follow your terminal's palette. `[ui] theme = "light"` or
-`"high-contrast"` remaps them; your own theme goes in
-`~/.config/outpost/themes/<name>.toml`:
-
-```toml
-[colors]               # slots: black red green yellow blue magenta cyan white
-cyan = "#7aa2f7"       # accent; yellow = mentions, red = errors, magenta = code and tags
-yellow = "214"         # a 256-colour index, a name, or #rrggbb
-```
-
-`NO_COLOR` turns colours off.
-
-Hooks run your programs on events, from the full-screen client and from
-`outpost watch`, with the event JSON (the same line `watch` prints) on stdin,
-10 s each, 4 at a time. They are refused if others can write to the config file.
+**Hooks** run your programs on events, from the client and from `watch`. The
+event JSON (the same line `watch` prints) arrives on stdin; each hook gets
+10 seconds, and up to 4 run at a time. outpost refuses to run hooks from a
+config file that others can write to.
 
 ```toml
 [[hooks]]
-on = ["mention", "dm", "desk.assigned"]   # also: message.created, thread.reply, ticket.updated, typing, presence, _resync
-run = ["/usr/local/bin/page-me"]
+on = ["mention", "dm", "desk.assigned"]   # also: message.created, thread.reply, ticket.updated,
+run = ["/usr/local/bin/page-me"]          #       reminder, typing, presence, _resync
 ```
 
-Images use the terminal's graphics protocol (kitty, iTerm2, sixel) when
-available and half-block characters otherwise. `OUTPOST_IMAGES` overrides:
-`auto`, `kitty`, `sixel`, `iterm2`, `blocks`, `off`.
+## Configuration
+
+Everything is optional. The file is `~/.config/outpost/config.toml`, or
+`$OUTPOST_CONFIG`.
+
+```toml
+[keys]
+"ctrl-p" = "palette"        # rebind any key to an action
+"q" = "none"                # or unbind it
+
+[ui]
+theme = "light"             # default, light, high-contrast, or your own
+mark_read = "manual"        # default "open": opening a channel marks it read
+
+[notifications]
+quiet_hours = "22:00-08:00"
+# command = ["my-notifier"] # your own notifier gets title and body as arguments
+
+[[sidebar]]                 # your own sections, above Channels and DMs
+name = "Work"
+channels = ["#backend", "#incidents", "@Anna"]
+
+[searches]                  # saved searches, in the palette
+"failed deploys" = "deploy failed"
+```
+
+**Themes** remap the terminal's eight colours. Put your own in
+`~/.config/outpost/themes/<name>.toml`:
+
+```toml
+[colors]          # black red green yellow blue magenta cyan white
+cyan = "#7aa2f7"  # accent; yellow = mentions, red = errors, magenta = code and tags
+yellow = "214"    # a 256-colour index, a name, or #rrggbb
+```
+
+`NO_COLOR` turns colours off. `OUTPOST_IMAGES` picks how images are drawn:
+`auto`, `kitty`, `sixel`, `iterm2`, `blocks` or `off`.
+
+**Notifications** cover mentions, DMs, replies to your threads, assignments
+and due reminders. The title shows who and where, and the body shows the start
+of the message. They're skipped while the conversation is on screen. On macOS
+the sender's picture appears through `terminal-notifier`, which the Homebrew
+formula installs; Linux uses `notify-send`. `outpost debug notify` sends a test.
+
+**API key features.** Forwarding, new email and `watch --api-key` go through
+Inbox's public API, which needs an organization API key (Settings → API keys).
+Mail sent this way is attributed to the key's creator. Set `OUTPOST_API_KEY`,
+or keep the key in the keychain and point the profile at it:
+
+```toml
+[profiles.prod]
+api_key_command = ["security", "find-generic-password", "-s", "inbox-api-key", "-w"]
+```
+
+**Profiles.** Production is built in as `prod`. Other environments are
+profiles with `api_url`, `auth_issuer` and `client_id`. A client secret, when
+one is needed, comes from `OUTPOST_CLIENT_SECRET`, `client_secret_command` or
+`outpost login --secret`, never from the config file.
+
+## Troubleshooting
+
+| | |
+|---|---|
+| macOS asks for your keychain password | Click **Always Allow**; it asks again only after an update. Or set `OUTPOST_CREDENTIAL_STORE=file` to keep tokens in a file only you can read. |
+| The Inbox app opens during sign-in and nothing happens | It took the one-time link. Sign in through Safari: `BROWSER="open -a Safari" outpost login`. |
+| "the session has expired" | Run `outpost login` again; while the browser is still signed in to Inbox it's one click. |
+| No notifications | Run `outpost debug notify`, then allow **terminal-notifier** (or Script Editor) in System Settings → Notifications. |
+| Something looks off | `outpost debug token` shows the session's claims; `outpost debug socket` prints raw live events. |
 
 ## Docs
 
-- `docs/adr/`: architecture decisions
-- `docs/plan.md`: milestones and status
+- [`docs/adr/`](docs/adr/): architecture decisions
+- [`docs/plan.md`](docs/plan.md): milestones and status
+- [`CHANGELOG.md`](CHANGELOG.md)
 
 ## License
 
-MIT
+[MIT](LICENSE)

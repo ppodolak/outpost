@@ -1463,18 +1463,14 @@ mod render_tests {
     use ratatui::backend::TestBackend;
 
     fn screen(app: &App, w: u16, h: u16) -> String {
+        screen_with(app, w, h, true)
+    }
+
+    fn screen_with(app: &App, w: u16, h: u16, images: bool) -> String {
         let mut t = Terminal::new(TestBackend::new(w, h)).unwrap();
-        t.draw(|f| {
-            super::draw(
-                f,
-                app,
-                &mut super::super::media::Media::new(
-                    Some(ratatui_image::picker::Picker::halfblocks()),
-                    true,
-                ),
-            )
-        })
-        .unwrap();
+        let picker = images.then(ratatui_image::picker::Picker::halfblocks);
+        t.draw(|f| super::draw(f, app, &mut super::super::media::Media::new(picker, images)))
+            .unwrap();
         let buf = t.backend().buffer();
         (0..h)
             .map(|y| {
@@ -1493,6 +1489,17 @@ mod render_tests {
 
     fn demo_app() -> App {
         App::new(outpost_core::demo::snapshot(super::now()), true)
+    }
+
+    /// Prints demo screens for the README: `cargo test -p outpost readme_screens -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn readme_screens() {
+        let mut app = demo_app();
+        app.apply(Action::GoTab(Tab::Chat));
+        println!("=== chat\n{}", screen_with(&app, 96, 26, false));
+        app.apply(Action::GoTab(Tab::Desk));
+        println!("=== desk\n{}", screen_with(&app, 96, 22, false));
     }
 
     #[test]
