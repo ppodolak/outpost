@@ -188,7 +188,8 @@ Additional suggestions not yet decided (candidates for later ADRs):
   the API's own event JSON per line, `--consumer NAME` resumes from a server-side checkpoint.
 - **Message reminders / "remind me"** — **done (2026-12-10):** `m` or `:remind 30m|2h|1d|tomorrow|14:30|done`
   on a message, `chat remind`, ⏰ marks, a notification and an Activity entry when due, `reminder` event for `watch`/hooks.
-- **Saved searches / custom sidebar sections** (pinned channels, filters).
+- **Saved searches / custom sidebar sections** — **done (2026-12-10):** `[[sidebar]]` sections
+  (named lists of channels and DMs, shown first, j/k follow them) and `[searches]` in the palette.
 - **tmux/status-line integration:** done: `outpost unread --cache --format '…'` (the TUI
   writes unread state to the cache every 5 s).
 - **Mark-as-read policy options** (on view / on scroll to bottom / manual).

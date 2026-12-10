@@ -31,6 +31,20 @@ pub struct Config {
     /// `[[hooks]]`, validated by the client that runs them (ADR-0013).
     #[serde(default)]
     pub hooks: Vec<toml::Value>,
+    /// `[[sidebar]]`: your own sidebar sections, shown above Channels and DMs.
+    #[serde(default)]
+    pub sidebar: Vec<SidebarSection>,
+    /// `[searches]`: saved searches, `name = "query"`, offered in the palette.
+    #[serde(default)]
+    pub searches: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SidebarSection {
+    pub name: String,
+    /// Channel names (`#` optional) or people for DMs (`@` optional).
+    pub channels: Vec<String>,
 }
 
 /// `[ui]`.

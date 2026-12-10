@@ -137,6 +137,18 @@ quiet_hours = "22:00-08:00"
 # command = ["my-notifier", "--urgent"]   # gets title and body as arguments
 ```
 
+Your own sidebar sections sit above Channels and Direct messages, in the
+order you write them; saved searches show in the palette (`ctrl-k`):
+
+```toml
+[[sidebar]]
+name = "Work"
+channels = ["#backend", "#incidents", "@Anna"]
+
+[searches]
+"failed deploys" = "deploy failed"
+```
+
 Colours follow your terminal's palette. `[ui] theme = "light"` or
 `"high-contrast"` remaps them; your own theme goes in
 `~/.config/outpost/themes/<name>.toml`:

@@ -456,22 +456,24 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
     let w = inner.width as usize;
     let mut lines = Vec::new();
     let mut selected_line = 0;
-    for (kind, title) in [
-        (ChannelKind::Channel, "Channels"),
-        (ChannelKind::Direct, "Direct messages"),
-    ] {
-        if !lines.is_empty() {
-            lines.push(Line::raw(""));
-        }
-        lines.push(Line::styled(title, dim()));
-        for (i, c) in app
+    for (group, title) in app.group_titles().into_iter().enumerate() {
+        let members: Vec<(usize, &Channel)> = app
             .data
             .channels
             .iter()
             .enumerate()
-            .filter(|(_, c)| c.kind == kind)
-        {
-            let (prefix, prefix_style) = match kind {
+            .filter(|(_, c)| app.channel_group(c) == group)
+            .collect();
+        // Empty own sections stay hidden; Channels and DMs always show.
+        if members.is_empty() && group < app.sections.len() {
+            continue;
+        }
+        if !lines.is_empty() {
+            lines.push(Line::raw(""));
+        }
+        lines.push(Line::styled(title, dim()));
+        for (i, c) in members {
+            let (prefix, prefix_style) = match c.kind {
                 ChannelKind::Channel if c.agent => ("✦".to_owned(), fg(Color::Magenta)),
                 ChannelKind::Channel => ("#".to_owned(), dim()),
                 ChannelKind::Direct => {

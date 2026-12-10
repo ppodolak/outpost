@@ -57,6 +57,8 @@ pub enum Action {
     TicketReopen,
     TicketAssignMe,
     SetPresence(Presence),
+    /// Run a saved search (`[searches]`).
+    RunSearch(String),
     OpenChannel(usize),
     OpenTicket(usize),
 }

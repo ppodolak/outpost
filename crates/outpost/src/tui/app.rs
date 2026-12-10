@@ -225,6 +225,10 @@ pub struct App {
     pub quit: bool,
     /// Profiles from config, for switching; and the one in use.
     pub profiles: Vec<String>,
+    /// `[[sidebar]]` sections from config, in order.
+    pub sections: Vec<outpost_core::config::SidebarSection>,
+    /// `[searches]` from config.
+    pub searches: std::collections::BTreeMap<String, String>,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -301,6 +305,8 @@ impl App {
             flash: None,
             quit: false,
             profiles: Vec::new(),
+            sections: Vec::new(),
+            searches: Default::default(),
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -493,6 +499,66 @@ impl App {
         }
     }
 
+    pub fn with_layout(
+        mut self,
+        sections: Vec<outpost_core::config::SidebarSection>,
+        searches: std::collections::BTreeMap<String, String>,
+    ) -> Self {
+        self.sections = sections;
+        self.searches = searches;
+        self.arrange_channels();
+        self
+    }
+
+    /// Which sidebar group a conversation is in: a `[[sidebar]]` section by
+    /// index, then Channels, then Direct messages.
+    pub fn channel_group(&self, c: &Channel) -> usize {
+        let name = c.name.to_lowercase();
+        self.sections
+            .iter()
+            .position(|s| {
+                s.channels
+                    .iter()
+                    .any(|n| n.trim_start_matches(['#', '@']).to_lowercase() == name)
+            })
+            .unwrap_or(match c.kind {
+                ChannelKind::Channel => self.sections.len(),
+                ChannelKind::Direct => self.sections.len() + 1,
+            })
+    }
+
+    /// Group titles in display order (see `channel_group`).
+    pub fn group_titles(&self) -> Vec<String> {
+        self.sections
+            .iter()
+            .map(|s| s.name.clone())
+            .chain(["Channels".into(), "Direct messages".into()])
+            .collect()
+    }
+
+    /// Orders conversations as the sidebar shows them, so j/k follow the
+    /// screen; keeps the open one selected.
+    fn arrange_channels(&mut self) {
+        let open = self.current_channel().map(|c| c.id.clone());
+        let mut channels = std::mem::take(&mut self.data.channels);
+        // Within a section, the order written in the config.
+        let rank = |c: &Channel| {
+            let g = self.channel_group(c);
+            let pos = self.sections.get(g).and_then(|s| {
+                s.channels.iter().position(|n| {
+                    n.trim_start_matches(['#', '@'])
+                        .eq_ignore_ascii_case(&c.name)
+                })
+            });
+            (g, pos.unwrap_or(0))
+        };
+        channels.sort_by_key(rank);
+        self.data.channels = channels;
+        if let Some(i) = open.and_then(|id| self.data.channels.iter().position(|c| c.id == id)) {
+            self.channel = i;
+        }
+    }
+
     pub fn palette_items(&self) -> Vec<PaletteItem> {
         let mut items: Vec<PaletteItem> = Vec::new();
         for (i, c) in self.data.channels.iter().enumerate() {
@@ -522,6 +588,13 @@ impl App {
                 label: format!("Set status: {label}"),
                 hint: "action".into(),
                 action: Action::SetPresence(presence),
+            });
+        }
+        for (name, query) in &self.searches {
+            items.push(PaletteItem {
+                label: format!("Saved search: {name}"),
+                hint: query.clone(),
+                action: Action::RunSearch(query.clone()),
             });
         }
         if self.data.channels.iter().any(|c| c.agent) {
@@ -1048,18 +1121,23 @@ impl App {
                 self.search_query.pop();
             }
             KeyCode::Enter if !self.search_query.trim().is_empty() => {
-                let q = self.search_query.trim().to_owned();
-                self.search_request = Some(q.clone());
-                self.mode = Mode::Normal;
-                // Local results show at once; the server's are merged in when they arrive.
-                if !self.demo {
-                    return vec![Command::Search { query: q }];
-                }
+                return self.run_search(self.search_query.trim().to_owned());
             }
             KeyCode::Char(c) => self.search_query.push(c),
             _ => {}
         }
         vec![]
+    }
+
+    fn run_search(&mut self, q: String) -> Vec<Command> {
+        self.search_query = q.clone();
+        self.search_request = Some(q.clone());
+        self.mode = Mode::Normal;
+        // Local results show at once; the server's are merged in when they arrive.
+        if self.demo {
+            return vec![];
+        }
+        vec![Command::Search { query: q }]
     }
 
     fn on_results_key(&mut self, key: KeyEvent) -> Vec<Command> {
@@ -1396,6 +1474,7 @@ impl App {
                     self.mode = Mode::Insert;
                 }
             }
+            Action::RunSearch(q) => return self.run_search(q),
             Action::CommandLine => {
                 self.cmdline.clear();
                 self.mode = Mode::Command;
@@ -2045,6 +2124,7 @@ impl App {
                 self.channel = open
                     .and_then(|id| self.data.channels.iter().position(|c| c.id == id))
                     .unwrap_or(0);
+                self.arrange_channels();
                 self.clamp_selection();
             }
             Event::Resynced(snap) => {
@@ -2061,6 +2141,7 @@ impl App {
                 self.channel = open
                     .and_then(|id| self.data.channels.iter().position(|c| c.id == id))
                     .unwrap_or(0);
+                self.arrange_channels();
                 if let Some(i) =
                     ticket.and_then(|id| self.visible_tickets().iter().position(|t| t.id == id))
                 {
@@ -2750,6 +2831,34 @@ mod tests {
         assert_eq!(dropped_files(&format!("see {ad}")), None);
         assert_eq!(dropped_files("hello world"), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn sidebar_sections_order_conversations_and_saved_searches_run() {
+        use outpost_core::config::SidebarSection;
+        let sections = vec![SidebarSection {
+            name: "Work".into(),
+            channels: vec!["#releases".into(), "@anna".into(), "#nope".into()],
+        }];
+        let searches = [("invoices".to_owned(), "invoice".to_owned())].into();
+        let a = app().with_layout(sections, searches);
+        let order: Vec<&str> = a.data.channels.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(&order[..2], ["releases", "dm-anna"]);
+        assert_eq!(a.group_titles()[0], "Work");
+        assert_eq!(a.channel_group(&a.data.channels[2]), 1);
+        // The open channel stays open after reordering.
+        assert_eq!(
+            a.current_channel().unwrap().id,
+            app().current_channel().unwrap().id
+        );
+        let mut a = a;
+        let item = a
+            .palette_items()
+            .into_iter()
+            .find(|i| i.label == "Saved search: invoices")
+            .unwrap();
+        a.apply(item.action);
+        assert_eq!(a.search_request.as_deref(), Some("invoice"));
     }
 
     #[test]
