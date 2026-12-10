@@ -888,8 +888,13 @@ impl App {
                 self.search_query.pop();
             }
             KeyCode::Enter if !self.search_query.trim().is_empty() => {
-                self.search_request = Some(self.search_query.trim().to_owned());
+                let q = self.search_query.trim().to_owned();
+                self.search_request = Some(q.clone());
                 self.mode = Mode::Normal;
+                // Local results show at once; the server's are merged in when they arrive.
+                if !self.demo {
+                    return vec![Command::Search { query: q }];
+                }
             }
             KeyCode::Char(c) => self.search_query.push(c),
             _ => {}
@@ -1650,6 +1655,21 @@ impl App {
 
     pub fn on_event(&mut self, event: Event) {
         match event {
+            Event::SearchResults { query, messages } => {
+                if self.mode == Mode::Results && query == self.search_query.trim() {
+                    for m in messages {
+                        if !self.results.iter().any(|r| r.id == m.id) {
+                            self.results.push(m);
+                        }
+                    }
+                    self.results.sort_by_key(|m| std::cmp::Reverse(m.at));
+                    self.results_title = format!(
+                        "{} results for “{}” (this device + server)",
+                        self.results.len(),
+                        query
+                    );
+                }
+            }
             Event::MessageDeleted {
                 channel_id,
                 message_id,
@@ -2295,6 +2315,43 @@ mod tests {
                 remove: vec!["billing".into()]
             }]
         );
+    }
+
+    #[test]
+    fn server_search_hits_merge_into_local_results() {
+        let mut a = App::new(demo::snapshot(1_000_000), false);
+        typed(&mut a, "/");
+        typed(&mut a, "rollback");
+        let cmds = a.on_key(code(KeyCode::Enter));
+        assert_eq!(
+            cmds,
+            vec![Command::Search {
+                query: "rollback".into()
+            }]
+        );
+        let local = a.data.messages["backend"]
+            .iter()
+            .find(|m| m.id == "b4")
+            .unwrap()
+            .clone();
+        a.set_results(vec![local.clone()]);
+        let mut remote = local.clone();
+        remote.id = "older".into();
+        remote.at -= 10_000;
+        a.on_event(Event::SearchResults {
+            query: "rollback".into(),
+            messages: vec![local, remote],
+        });
+        assert_eq!(
+            a.results.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["b4", "older"]
+        );
+        // A late answer for an earlier query is ignored.
+        a.on_event(Event::SearchResults {
+            query: "other".into(),
+            messages: vec![],
+        });
+        assert_eq!(a.results.len(), 2);
     }
 
     #[test]

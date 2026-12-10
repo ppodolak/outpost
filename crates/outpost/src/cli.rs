@@ -959,6 +959,97 @@ mod tests {
         assert_eq!(err.exit_code(), 4);
     }
 
+    /// The JSON contract (ADR-0011, docs/json-output.md): these keys may gain
+    /// siblings but never disappear or change type within a major version.
+    #[test]
+    fn json_contract_keys() {
+        let snap = demo::snapshot(1_000_000);
+        let keys = |v: &Value| -> Vec<String> {
+            let mut k: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+            k.sort();
+            k
+        };
+        let channel = to_json(&snap.channels[0]);
+        assert_eq!(keys(&channel), ["id", "kind", "mentions", "name", "unread"]);
+        assert_eq!(channel["kind"], "channel");
+        let message = to_json(&snap.messages["backend"][7]);
+        for k in [
+            "attachments",
+            "author_id",
+            "at",
+            "channel_id",
+            "edited",
+            "id",
+            "pinned",
+            "reactions",
+            "reply_count",
+            "text",
+            "thread_root",
+        ] {
+            assert!(message.get(k).is_some(), "message lacks {k}");
+        }
+        assert!(message["at"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(
+            keys(&message["attachments"][0]),
+            ["id", "mime", "name", "size", "url"]
+        );
+        let ticket = to_json(&snap.tickets[0]);
+        for k in [
+            "assignee",
+            "customer",
+            "id",
+            "inbox",
+            "messages",
+            "status",
+            "subject",
+            "tags",
+            "unread",
+            "waiting_since",
+        ] {
+            assert!(ticket.get(k).is_some(), "ticket lacks {k}");
+        }
+        assert_eq!(ticket["status"], "open");
+        for k in [
+            "at", "body", "cc", "from", "id", "note", "outgoing", "tags", "to",
+        ] {
+            assert!(
+                ticket["messages"][0].get(k).is_some(),
+                "ticket message lacks {k}"
+            );
+        }
+    }
+
+    /// Every command the TUI can send has a way to do the same from a script
+    /// (ADR-0011). A new `Command` variant fails to compile here until it is
+    /// mapped to a subcommand or marked as UI-only.
+    #[test]
+    fn every_command_has_a_cli_path() {
+        fn cli_path(c: &Command) -> Option<&'static str> {
+            match c {
+                Command::Send { .. } => Some("chat send"),
+                Command::React { .. } => Some("chat react"),
+                Command::Edit { .. } => Some("chat edit"),
+                Command::Delete { .. } => Some("chat delete"),
+                Command::Pin { .. } => Some("chat pin"),
+                Command::SetTicketStatus { .. } | Command::AssignTicket { .. } => Some("desk set"),
+                Command::SetTicketTags { .. } => Some("desk tag"),
+                Command::DeskReply { .. } => Some("desk reply / desk note"),
+                Command::SetPresence(_) => Some("status set"),
+                Command::Search { .. } => Some("search"),
+                Command::LoadChannel { .. } => Some("chat read"),
+                Command::LoadTicket { .. } => Some("desk read"),
+                // UI-only by nature: read markers follow what the screen shows, typing follows the keyboard.
+                Command::MarkRead { .. } | Command::Typing { .. } => None,
+            }
+        }
+        assert_eq!(
+            cli_path(&Command::Search {
+                query: String::new()
+            }),
+            Some("search")
+        );
+    }
+
     #[test]
     fn json_timestamps_are_iso() {
         let v = to_json(&json!({"at": 0, "nested": [{"waiting_since": 86_400}], "count": 5}));

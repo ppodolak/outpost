@@ -180,6 +180,11 @@ pub enum Event {
     ChannelsUpdated(Vec<Channel>),
     /// Fresh state after (re)connecting; replaces what the UI shows.
     Resynced(Snapshot),
+    /// Server-side search hits for `query`.
+    SearchResults {
+        query: String,
+        messages: Vec<Message>,
+    },
     Typing {
         channel_id: Id,
         /// Set when the person is writing in a thread.
@@ -255,6 +260,10 @@ pub enum Command {
         ticket_id: Id,
         add: Vec<String>,
         remove: Vec<String>,
+    },
+    /// Search the server (Team Chat and help desk); answered with `SearchResults`.
+    Search {
+        query: String,
     },
     /// Fetch a channel's recent history (the UI opened it, nothing cached).
     LoadChannel {

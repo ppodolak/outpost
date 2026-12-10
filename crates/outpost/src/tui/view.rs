@@ -316,7 +316,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
                 Focus::Sidebar => "enter open · l messages · ]u next unread",
                 _ => "i write · r thread · + react · enter thread",
             },
-            Tab::Desk => "c close · s snooze · A assign me · O reopen",
+            Tab::Desk => "r/R reply · n note · t tags · c s O status · A assign",
         };
         spans.push(Span::styled(hint, dim()));
     }
@@ -1496,6 +1496,26 @@ mod render_tests {
         assert!(s.contains("anna ·"), "{s}");
         assert!(s.contains("↳ 2 replies"), "{s}");
         assert!(s.contains("reconnects-before-after.png"), "{s}");
+    }
+
+    /// `cargo test -p outpost print_narrow -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn print_narrow() {
+        let mut app = demo_app();
+        for (tab, label) in [
+            (Tab::Chat, "CHAT"),
+            (Tab::Activity, "ACTIVITY"),
+            (Tab::Desk, "DESK"),
+        ] {
+            app.apply(Action::GoTab(tab));
+            println!("==== {label} 80x24\n{}", screen(&app, 80, 24));
+        }
+        app.apply(Action::GoTab(Tab::Chat));
+        app.msg_sel = app.top_level().iter().position(|m| m.id == "b4").unwrap();
+        app.follow = false;
+        app.apply(Action::Open);
+        println!("==== THREAD 80x24\n{}", screen(&app, 80, 24));
     }
 
     /// `cargo test -p outpost print_screens -- --ignored --nocapture`

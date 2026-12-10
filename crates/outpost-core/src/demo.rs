@@ -588,6 +588,7 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
                 }
             }
         }),
+        Command::Search { .. } => vec![],
         Command::MarkRead { .. }
         | Command::LoadChannel { .. }
         | Command::LoadTicket { .. }

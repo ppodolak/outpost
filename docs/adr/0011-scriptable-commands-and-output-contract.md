@@ -56,7 +56,7 @@ names fail with the candidates listed.
   respected.
 - `--json`: one JSON document on stdout (arrays for lists), snake_case keys,
   ISO-8601 UTC timestamps, ids as strings. Fields only added, never renamed or
-  removed within a major version; documented in `docs/json-schema/`.
+  removed within a major version; documented in `docs/json-output.md` and guarded by a test.
 - `watch` and `--follow` variants: NDJSON, one event per line, flushed.
 - Diagnostics and progress go to stderr; stdout carries only results.
 - Body input: argument, `-f file`, or `-`/stdin when not a TTY.

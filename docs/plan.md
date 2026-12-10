@@ -124,6 +124,14 @@ leave as email (checked with a test mailbox on staging).
 
 ## M5 — Hardening and beta (≈1–2 weeks)
 
+**Status (2026-12-10):** `/` shows local results at once and merges server
+hits (Team Chat and help desk) when they arrive; 80×24 layouts checked for
+every tab and the thread pane; `outpost debug schema --check` fails on drift
+in fields outpost uses (verified with a removed and a retyped field); the
+JSON contract is documented (`docs/json-output.md`) and a test fails when a
+key disappears; a compile-time check maps every UI command to a subcommand.
+Left: the staging beta (needs sign-in, P3).
+
 - Local FTS search + server search in TUI.
 - Narrow-terminal layouts (80×24), 16-color and `NO_COLOR` passes.
 - Error states everywhere (permission denied, deleted conversation, rate

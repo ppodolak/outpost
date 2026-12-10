@@ -962,6 +962,12 @@ impl Live {
                 mutation_ok(&data, "updateMessageTags")?;
                 self.refresh_ticket(&ticket_id).await
             }
+            Command::Search { query } => {
+                // Both halves of Inbox; one failing (no help desk access) still shows the other.
+                let mut messages = self.search(&query, false).await.unwrap_or_default();
+                messages.extend(self.search(&query, true).await.unwrap_or_default());
+                Ok(vec![Event::SearchResults { query, messages }])
+            }
             Command::SetPresence(p) => {
                 use ops::set_availability::{TeamChatAvailability as A, Variables};
                 let availability = match p {
