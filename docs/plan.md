@@ -150,8 +150,9 @@ all `--json` outputs validated against the documented schemas in tests.
 targets, a shell installer (to `~/.local/bin`), a Homebrew formula and
 checksums, and publishes them to a GitHub release. `outpost --version` shows
 the schema fingerprint. README install section and CHANGELOG added.
-**Needs you:** create the `ppodolak/homebrew-tap` repository and a
-`HOMEBREW_TAP_TOKEN` secret; push the first tag (the aarch64 musl build is
+The tap repository exists and the release job pushes to it with a deploy
+key (`HOMEBREW_TAP_DEPLOY_KEY`, write access to the tap only), not a token.
+**Needs you:** push the first tag (the aarch64 musl build is
 only proven by that run); macOS signing/notarization credentials (optional).
 crates.io: the name `outpost` is taken.
 
