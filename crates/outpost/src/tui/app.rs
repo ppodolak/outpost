@@ -458,6 +458,13 @@ impl App {
                 action: Action::SetPresence(presence),
             });
         }
+        if self.data.channels.iter().any(|c| c.agent) {
+            items.push(PaletteItem {
+                label: "Ask the AI teammate".into(),
+                hint: ":ai".into(),
+                action: Action::AskAi,
+            });
+        }
         for p in self.profiles.iter().filter(|p| **p != self.profile) {
             items.push(PaletteItem {
                 label: format!("Switch to profile: {p}"),
@@ -1093,6 +1100,15 @@ impl App {
             }
             (Some("pins"), _) => return self.apply(Action::ShowPins),
             (Some("dnd"), arg) => return self.dnd(arg),
+            (Some("ai"), Some(_)) => {
+                let question = line
+                    .split_once(char::is_whitespace)
+                    .map(|(_, q)| q.trim())
+                    .unwrap_or("")
+                    .to_owned();
+                return self.ask_ai(question);
+            }
+            (Some("ai"), None) => return self.apply(Action::AskAi),
             (Some("profile" | "ws"), None) => {
                 let list = if self.profiles.is_empty() {
                     "none in config".to_owned()
@@ -1152,6 +1168,23 @@ impl App {
             .unwrap_or_default();
         self.say(format!("do not disturb until {clock}"));
         vec![Command::SetPresence(Presence::Dnd)]
+    }
+
+    /// `:ai <question>`: posts to the AI teammate's home channel and opens it;
+    /// the answer arrives there like any message.
+    fn ask_ai(&mut self, question: String) -> Vec<Command> {
+        let Some(i) = self.data.channels.iter().position(|c| c.agent) else {
+            return self.say("no AI teammate channel in this workspace".into());
+        };
+        let mut cmds = self.open_channel(i);
+        let channel_id = self.data.channels[i].id.clone();
+        cmds.push(Command::Send {
+            channel_id,
+            text: question,
+            thread_root: None,
+            files: vec![],
+        });
+        cmds
     }
 
     fn say(&mut self, text: String) -> Vec<Command> {
@@ -1352,6 +1385,10 @@ impl App {
                 }
             }
             Action::SetPresence(p) => return vec![Command::SetPresence(p)],
+            Action::AskAi => {
+                self.cmdline = "ai ".into();
+                self.mode = Mode::Command;
+            }
             Action::SwitchProfile(name) => {
                 if name == self.profile {
                     return self.say(format!("already on {name}"));
@@ -2650,6 +2687,21 @@ mod tests {
                 .iter()
                 .any(|i| i.label == "Switch to profile: local")
         );
+    }
+
+    #[test]
+    fn ai_command_posts_to_the_agent_channel() {
+        let mut a = app();
+        let cmds = a.run_command("ai what changed in the socket code?");
+        assert_eq!(a.current_channel().unwrap().id, "milo");
+        assert!(cmds.contains(&Command::Send {
+            channel_id: "milo".into(),
+            text: "what changed in the socket code?".into(),
+            thread_root: None,
+            files: vec![]
+        }));
+        a.palette_query = "ask".into();
+        assert_eq!(a.palette_items()[0].label, "Ask the AI teammate");
     }
 
     #[test]

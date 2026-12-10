@@ -469,6 +469,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
             .filter(|(_, c)| c.kind == kind)
         {
             let (prefix, prefix_style) = match kind {
+                ChannelKind::Channel if c.agent => ("✦".to_owned(), fg(Color::Magenta)),
                 ChannelKind::Channel => ("#".to_owned(), dim()),
                 ChannelKind::Direct => {
                     let p = app

@@ -37,6 +37,9 @@ pub struct Channel {
     pub kind: ChannelKind,
     pub unread: u32,
     pub mentions: u32,
+    /// An AI teammate's home channel: write here to ask it.
+    #[serde(default)]
+    pub agent: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

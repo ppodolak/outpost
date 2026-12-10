@@ -17,7 +17,7 @@ fails when a listed key disappears.
 | `search` | array of **Message** |
 | `status` | `{ "user_id", "status" }` with status `online`, `away`, `dnd` or `invisible` |
 
-**Channel** `{ id, name, kind: "channel" | "direct", unread, mentions }`
+**Channel** `{ id, name, kind: "channel" | "direct", unread, mentions, agent }` (`agent`: an AI teammate's channel)
 
 **Message** `{ id, channel_id, author_id, at, text, reactions: [{ emoji, count, mine }],
 attachments: [{ id, name, size, mime, url }], reply_count, thread_root, edited, pinned }`

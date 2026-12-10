@@ -2,8 +2,8 @@ query ChatConversations($channelId: String!) {
   conversations(channelId: $channelId) {
     __typename
     ... on ConversationList {
-      conversationsChannels { __typename ... on Conversation { _id name type users unreadCount lastMessageAt msgCount } }
-      conversationsDirect { __typename ... on Conversation { _id name type users unreadCount lastMessageAt msgCount } }
+      conversationsChannels { __typename ... on Conversation { _id name type users unreadCount lastMessageAt msgCount agentHome } }
+      conversationsDirect { __typename ... on Conversation { _id name type users unreadCount lastMessageAt msgCount agentHome } }
     }
     ... on Error { errorCode errorMessage }
   }

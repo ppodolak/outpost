@@ -52,6 +52,7 @@ and your messages, reactions and ticket actions apply locally.
 | `g`, `]` | prefixes; a popup shows what can follow |
 | `?` | all keys |
 | `:profile <name>` | switch to another profile (account or environment) |
+| `:ai <question>` | ask the AI teammate (answers in its ✦ channel) |
 | `:dnd 1h`, `:dnd off` | do not disturb |
 | `:q` or `q` | quit |
 

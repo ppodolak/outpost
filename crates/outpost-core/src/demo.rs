@@ -26,6 +26,7 @@ fn channel(id: &str, name: &str, kind: ChannelKind, unread: u32, mentions: u32) 
         kind,
         unread,
         mentions,
+        agent: false,
     }
 }
 
@@ -73,6 +74,10 @@ pub fn snapshot(now: i64) -> Snapshot {
         channel("general", "general", ChannelKind::Channel, 0, 0),
         channel("support", "support-team", ChannelKind::Channel, 2, 0),
         channel("releases", "releases", ChannelKind::Channel, 0, 0),
+        Channel {
+            agent: true,
+            ..channel("milo", "milo", ChannelKind::Channel, 0, 0)
+        },
         channel("dm-anna", "anna", ChannelKind::Direct, 1, 1),
         channel("dm-piotr", "piotr", ChannelKind::Direct, 0, 0),
     ];
@@ -433,8 +438,26 @@ pub async fn run(
         tokio::select! {
             cmd = commands.recv() => {
                 let Some(cmd) = cmd else { return };
+                let asked_agent = match &cmd {
+                    Command::Send { channel_id, text, .. } if state.channels.iter().any(|c| &c.id == channel_id && c.agent) => {
+                        Some((channel_id.clone(), text.clone()))
+                    }
+                    _ => None,
+                };
                 for e in apply(&mut state, cmd, &mut id) {
                     if events.send(e).await.is_err() { return; }
+                }
+                // The demo AI teammate types for a moment, then answers in its channel.
+                if let Some((channel, question)) = asked_agent {
+                    let _ = events.send(Event::Typing { channel_id: channel.clone(), thread_root: None, user_id: "bot".into() }).await;
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let answer = format!(
+                        "Here is what I found about **{}**:\n- the rollback runbook is pinned in #releases\n- reconnects dropped to `90/h` after the fix\n\n_(demo answer: in a real workspace your AI teammate replies here)_",
+                        question.chars().take(60).collect::<String>()
+                    );
+                    let m = msg(&id(), &channel, "bot", now(), &answer);
+                    state.messages.entry(channel).or_default().push(m.clone());
+                    if events.send(Event::MessageCreated(m)).await.is_err() { return; }
                 }
             }
             _ = tick.tick() => {

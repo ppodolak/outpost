@@ -177,7 +177,7 @@ Prod settings (P3), CHANGELOG, tag `v1.0.0`.
 | P4 | Themes | **Done (2026-12-10):** themes remap the 8 ANSI colour slots the UI uses; `default`, `light`, `high-contrast` shipped; user themes in `<config>/themes/`; `NO_COLOR` wins |
 | P5 | Custom emoji images, clipboard image paste | Inline images moved into M3 (ADR-0015) |
 | P6 | Multi-workspace | **Done (2026-12-10), smaller than planned:** Inbox allows one organisation per account, so a workspace is a profile (own credentials and cache already). `:profile <name>` and the palette restart outpost in place on another profile; no background sockets for the others |
-| P7 | AI teammate (`:ai`, Desk reply suggestions) | Depends on agent APIs that change fastest in Inbox |
+| P7 | AI teammate (`:ai`, Desk reply suggestions) | **Done in part (2026-12-10):** Inbox's AI teammates answer in their home channel (`agentHome`), so `:ai <question>` and the palette post there and open it; agent channels show `✦`; the demo has a teammate that answers. Desk reply suggestions: no API found in Inbox, not built |
 
 Additional suggestions not yet decided (candidates for later ADRs):
 

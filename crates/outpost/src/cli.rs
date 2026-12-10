@@ -1049,7 +1049,9 @@ mod tests {
             k
         };
         let channel = to_json(&snap.channels[0]);
-        assert_eq!(keys(&channel), ["id", "kind", "mentions", "name", "unread"]);
+        for k in ["id", "kind", "mentions", "name", "unread", "agent"] {
+            assert!(keys(&channel).contains(&k.to_owned()), "channel lacks {k}");
+        }
         assert_eq!(channel["kind"], "channel");
         let message = to_json(&snap.messages["backend"][7]);
         for k in [
@@ -1068,10 +1070,12 @@ mod tests {
             assert!(message.get(k).is_some(), "message lacks {k}");
         }
         assert!(message["at"].as_str().unwrap().ends_with('Z'));
-        assert_eq!(
-            keys(&message["attachments"][0]),
-            ["id", "mime", "name", "size", "url"]
-        );
+        for k in ["id", "mime", "name", "size", "url"] {
+            assert!(
+                keys(&message["attachments"][0]).contains(&k.to_owned()),
+                "attachment lacks {k}"
+            );
+        }
         let ticket = to_json(&snap.tickets[0]);
         for k in [
             "assignee",

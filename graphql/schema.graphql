@@ -77,6 +77,7 @@ type Conversation {
   status: ConversationStatus
   users: [String]
   assignee: User
+  agentHome: Boolean
   snoozeTimestamp: String
   lastMessageAt: String
   msgCount: Int

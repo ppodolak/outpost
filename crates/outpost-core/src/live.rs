@@ -249,6 +249,7 @@ fn chat_channel(
         } else {
             0
         },
+        agent: c["agentHome"] == true,
     }
 }
 
