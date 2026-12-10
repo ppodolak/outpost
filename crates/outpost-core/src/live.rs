@@ -49,18 +49,42 @@ fn ok<'a>(data: &'a Value, field: &str) -> Result<&'a Value> {
     if v["__typename"] == "Error" {
         let code = v["errorCode"].as_str().unwrap_or("ERROR");
         let msg = v["errorMessage"].as_str().unwrap_or("");
-        return Err(match code {
-            c if c.ends_with("NOT_FOUND") => Error::Server(format!("not found ({c}): {msg}")),
-            c if c.contains("NOT_ALLOWED") || c.contains("FORBIDDEN") => {
-                Error::Server(format!("not allowed ({c}): {msg}"))
-            }
-            c => Error::Server(format!("{c}: {msg}")),
-        });
+        return Err(graphql_error(code, msg));
     }
     if v.is_null() {
         return Err(Error::Server(format!("empty `{field}` in response")));
     }
     Ok(v)
+}
+
+/// Inbox's `errorCode` as a message a person can act on.
+fn graphql_error(code: &str, msg: &str) -> Error {
+    let detail = if msg.is_empty() {
+        String::new()
+    } else {
+        format!(" ({msg})")
+    };
+    match code {
+        c if c.ends_with("_NOT_FOUND") => {
+            let what = c
+                .trim_end_matches("_NOT_FOUND")
+                .replace('_', " ")
+                .to_lowercase();
+            Error::NotFound(format!(
+                "{what} not found: it may have been deleted, or you no longer have access{detail}"
+            ))
+        }
+        "ACCESS_DENIED" | "FORBIDDEN" | "NOT_ALLOWED" => Error::Server(format!(
+            "you do not have permission for this in Inbox{detail}"
+        )),
+        "UNAUTHENTICATED" => {
+            Error::NotSignedIn("the session was refused; run `outpost login`".into())
+        }
+        "INTERNAL_SERVER_ERROR" => {
+            Error::Server(format!("Inbox had an internal error; try again{detail}"))
+        }
+        c => Error::Server(format!("{c}{detail}")),
+    }
 }
 
 fn mutation_ok(data: &Value, field: &str) -> Result<()> {
@@ -1654,6 +1678,20 @@ mod tests {
                 fired: None,
                 ..
             }]
+        ));
+
+        // Errors read as what to do, with the right exit code.
+        assert!(
+            matches!(graphql_error("CONVERSATION_NOT_FOUND", ""), Error::NotFound(m) if m.starts_with("conversation not found"))
+        );
+        assert!(
+            graphql_error("ACCESS_DENIED", "ViewHelpDesk")
+                .to_string()
+                .contains("permission")
+        );
+        assert!(matches!(
+            graphql_error("UNAUTHENTICATED", ""),
+            Error::NotSignedIn(_)
         ));
 
         // Mentions come as ids: you, or @all.

@@ -102,6 +102,17 @@ impl Api {
                 }
                 continue;
             }
+            if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+                let wait = resp
+                    .headers()
+                    .get(reqwest::header::RETRY_AFTER)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| format!(" in {s} s"))
+                    .unwrap_or_else(|| " in a minute".into());
+                return Err(Error::Network(format!(
+                    "Inbox is limiting requests (too many in a short time); try again{wait}"
+                )));
+            }
             if status.is_server_error() {
                 return Err(Error::Network(format!(
                     "{} answered {status}",

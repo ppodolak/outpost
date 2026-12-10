@@ -44,8 +44,19 @@ impl Error {
 
 impl From<reqwest::Error> for Error {
     fn from(e: reqwest::Error) -> Self {
+        let host = e
+            .url()
+            .and_then(|u| u.host_str())
+            .unwrap_or("the server")
+            .to_owned();
         if e.is_decode() {
             Error::Server(format!("unexpected response: {e}"))
+        } else if e.is_timeout() {
+            Error::Network(format!(
+                "{host} did not answer in time; check your connection"
+            ))
+        } else if e.is_connect() {
+            Error::Network(format!("cannot reach {host}; are you offline?"))
         } else {
             Error::Network(e.to_string())
         }
