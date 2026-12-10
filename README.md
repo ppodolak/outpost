@@ -120,6 +120,18 @@ quiet_hours = "22:00-08:00"
 # command = ["my-notifier", "--urgent"]   # gets title and body as arguments
 ```
 
+Colours follow your terminal's palette. `[ui] theme = "light"` or
+`"high-contrast"` remaps them; your own theme goes in
+`~/.config/outpost/themes/<name>.toml`:
+
+```toml
+[colors]               # slots: black red green yellow blue magenta cyan white
+cyan = "#7aa2f7"       # accent; yellow = mentions, red = errors, magenta = code and tags
+yellow = "214"         # a 256-colour index, a name, or #rrggbb
+```
+
+`NO_COLOR` turns colours off.
+
 Hooks run your programs on events, from the full-screen client and from
 `outpost watch`, with the event JSON (the same line `watch` prints) on stdin,
 10 s each, 4 at a time. They are refused if others can write to the config file.

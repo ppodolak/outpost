@@ -10,6 +10,11 @@ use crate::{Error, Result, paths};
 /// Raw TOML, for sections a client validates itself (`[[hooks]]`).
 pub use toml::Value as TomlValue;
 
+/// Parses a TOML document into `T` (themes and other side files).
+pub fn from_toml<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, String> {
+    toml::from_str(text).map_err(|e| e.to_string())
+}
+
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -21,9 +26,19 @@ pub struct Config {
     pub keys: BTreeMap<String, String>,
     #[serde(default)]
     pub notifications: Notifications,
+    #[serde(default)]
+    pub ui: Ui,
     /// `[[hooks]]`, validated by the client that runs them (ADR-0013).
     #[serde(default)]
     pub hooks: Vec<toml::Value>,
+}
+
+/// `[ui]`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ui {
+    /// `default`, `light`, `high-contrast`, or a file in `<config>/themes/<name>.toml`.
+    pub theme: Option<String>,
 }
 
 /// `[notifications]` (ADR-0013).

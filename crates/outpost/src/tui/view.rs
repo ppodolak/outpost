@@ -43,7 +43,7 @@ pub(super) fn fg(c: Color) -> Style {
     if no_color() {
         Style::new()
     } else {
-        Style::new().fg(c)
+        Style::new().fg(super::theme::map(c))
     }
 }
 

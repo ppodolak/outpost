@@ -5,6 +5,7 @@ mod keymap;
 mod markdown;
 mod media;
 mod notify;
+mod theme;
 mod view;
 
 use std::time::Duration;
@@ -61,6 +62,7 @@ pub async fn run_demo() -> Result<()> {
     let mut app = App::new(snapshot, true).with_drafts(drafts);
     app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
     app.notify = notify_settings(&config.notifications)?;
+    theme::init(config.ui.theme.as_deref()).map_err(outpost_core::Error::Config)?;
     let (_err_tx, err_rx) = mpsc::channel(8);
     run(app, cache, cmd_tx, ev_rx, err_rx, None).await
 }
@@ -125,6 +127,7 @@ pub async fn run_live(resolved: Resolved) -> Result<()> {
     let mut app = App::new(initial, false).with_drafts(drafts);
     app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
     app.notify = notify_settings(&config.notifications)?;
+    theme::init(config.ui.theme.as_deref()).map_err(outpost_core::Error::Config)?;
     run(app, cache, cmd_tx, ev_rx, err_rx, Some(api)).await
 }
 

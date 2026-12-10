@@ -174,7 +174,7 @@ Prod settings (P3), CHANGELOG, tag `v1.0.0`.
 | P1 | Fuzzy switcher + hotlist | Biggest daily-speed win, no new dependencies on backend |
 | P2 | Desktop notifications + DND/quiet hours | **Done (2026-12-10):** mentions, DMs, replies to your threads, assignments; not while the conversation is on screen in a focused window; 5 s per-conversation coalescing; `:dnd`, quiet hours, custom notifier command |
 | P3 | `outpost watch` NDJSON + scripting hooks | **Done (2026-12-10):** one classifier for both; hooks get the watch line on stdin, 10 s timeout, 4 concurrent, refused from a group/other-writable config; run from the TUI and `watch` |
-| P4 | Themes | Small, cosmetic |
+| P4 | Themes | **Done (2026-12-10):** themes remap the 8 ANSI colour slots the UI uses; `default`, `light`, `high-contrast` shipped; user themes in `<config>/themes/`; `NO_COLOR` wins |
 | P5 | Custom emoji images, clipboard image paste | Inline images moved into M3 (ADR-0015) |
 | P6 | Multi-workspace | Storage keys ready since MVP; UI switching + N sockets |
 | P7 | AI teammate (`:ai`, Desk reply suggestions) | Depends on agent APIs that change fastest in Inbox |
