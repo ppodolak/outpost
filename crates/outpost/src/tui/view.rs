@@ -277,22 +277,20 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         spans.push(Span::styled("▏", fg(ACCENT)));
     } else if app.mode == Mode::Confirm {
         let text = match &app.desk_pending {
-            Some((ticket_id, note, body)) => {
-                let who = app
-                    .data
-                    .tickets
-                    .iter()
-                    .find(|t| &t.id == ticket_id)
-                    .map(|t| t.customer.clone())
-                    .unwrap_or_default();
-                let what = if *note {
+            Some(p) => {
+                let what = if p.compose.note {
                     "add internal note".to_owned()
                 } else {
-                    format!("send reply to {who}")
+                    let cc = if p.recipients.cc.is_empty() {
+                        String::new()
+                    } else {
+                        format!(", cc {}", p.recipients.cc.join(", "))
+                    };
+                    format!("send reply to {}{cc}", p.recipients.to.join(", "))
                 };
                 format!(
                     "{what} ({} lines)? y sends · e edits · any other key keeps a draft",
-                    body.lines().count()
+                    p.body.lines().count()
                 )
             }
             None => "delete this message? y deletes, any other key keeps it".into(),

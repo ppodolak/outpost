@@ -88,6 +88,18 @@ pub enum DeskCmd {
         text: Option<String>,
         #[arg(long = "attach")]
         files: Vec<PathBuf>,
+        /// Copy everyone on the last email (reply-all).
+        #[arg(long)]
+        all: bool,
+        /// Replace the To address(es); repeatable.
+        #[arg(long)]
+        to: Vec<String>,
+        /// Add a Cc address; repeatable.
+        #[arg(long)]
+        cc: Vec<String>,
+        /// Add a Bcc address; repeatable.
+        #[arg(long)]
+        bcc: Vec<String>,
     },
     /// Add an internal note (never sent to the customer).
     Note { id: String, text: Option<String> },
@@ -723,22 +735,60 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
             }
         }
         DeskCmd::Reply { .. } | DeskCmd::Note { .. } => {
-            let (id, text, note, files) = match cmd {
-                DeskCmd::Reply { id, text, files } => (id, text, false, files),
-                DeskCmd::Note { id, text } => (id, text, true, vec![]),
+            let (id, text, note, files, all, to, cc, bcc) = match cmd {
+                DeskCmd::Reply {
+                    id,
+                    text,
+                    files,
+                    all,
+                    to,
+                    cc,
+                    bcc,
+                } => (id, text, false, files, all, to, cc, bcc),
+                DeskCmd::Note { id, text } => {
+                    (id, text, true, vec![], false, vec![], vec![], vec![])
+                }
                 _ => unreachable!(),
             };
-            find(src.snap(), &id)?;
+            let ticket = find(src.snap(), &id)?;
             let text = body(text)?;
             if text.trim().is_empty() && files.is_empty() {
                 return Err(Error::Config("nothing to send".into()));
             }
+            let recipients = if note || (!all && to.is_empty() && cc.is_empty() && bcc.is_empty()) {
+                None
+            } else {
+                // Reply-all needs the last email's recipients: load the conversation first.
+                let full = if ticket.messages.is_empty() {
+                    match src
+                        .exec(Command::LoadTicket {
+                            ticket_id: id.clone(),
+                        })
+                        .await?
+                        .into_iter()
+                        .last()
+                    {
+                        Some(Event::TicketUpdated(t)) => t,
+                        _ => ticket,
+                    }
+                } else {
+                    ticket
+                };
+                let mut r = outpost_core::compose::reply_recipients(&full, all);
+                if !to.is_empty() {
+                    r.to = to;
+                }
+                r.cc.extend(cc);
+                r.bcc.extend(bcc);
+                Some(r)
+            };
             let ev = src
                 .exec(Command::DeskReply {
                     ticket_id: id.clone(),
                     text,
                     note,
                     files,
+                    recipients,
                 })
                 .await?;
             match ev.into_iter().last() {

@@ -3,6 +3,7 @@
 
 pub mod auth;
 pub mod cache;
+pub mod compose;
 pub mod config;
 pub mod creds;
 pub mod demo;

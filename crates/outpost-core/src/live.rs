@@ -135,25 +135,22 @@ pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
     }
 }
 
-/// HTML bodies (AI replies, email) as text until the renderer converts HTML.
-// ponytail: tag stripper, not an HTML-to-text converter; html2text when email bodies need structure (ADR-0009).
+/// HTML bodies (email, AI replies) as text (ADR-0009): link targets listed
+/// as footnotes so a disguised link shows where it goes, quoted history as `>`
+/// lines so the email view can collapse it.
 fn strip_tags(html: &str) -> String {
-    let mut out = String::new();
-    let mut in_tag = false;
-    for c in html.replace("<br>", "\n").replace("</p>", "\n").chars() {
-        match c {
-            '<' => in_tag = true,
-            '>' => in_tag = false,
-            c if !in_tag => out.push(c),
-            _ => {}
-        }
-    }
-    out.replace("&amp;", "&")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&nbsp;", " ")
-        .replace("&#39;", "'")
-        .replace("&quot;", "\"")
+    // Wide enough that html2text never wraps; the terminal renderer wraps to the pane.
+    html2text::config::plain()
+        .string_from_read(html.as_bytes(), 10_000)
+        .map(|t| {
+            t.lines()
+                .map(str::trim_end)
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim()
+                .to_owned()
+        })
+        .unwrap_or_default()
 }
 
 pub fn ticket_status(stored: &str) -> TicketStatus {
@@ -190,7 +187,19 @@ pub fn ticket(c: &Value) -> Ticket {
 
 pub fn ticket_message(m: &Value) -> TicketMessage {
     let note = m["type"] == "Note";
+    let list = |v: &Value| {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
     TicketMessage {
+        id: s(&m["_id"]),
+        outgoing: m["type"] == "EmailOut",
+        to: list(&m["emailDetails"]["to"]),
+        cc: list(&m["emailDetails"]["cc"]),
         from: opt(&m["userName"])
             .or_else(|| opt(&m["emailDetails"]["from"]))
             .or_else(|| opt(&m["userEmail"]))
@@ -644,9 +653,10 @@ impl Live {
                 text,
                 note,
                 files,
+                recipients,
             } => {
                 use ops::create_message::{MessageStatus, MessageType, Variables};
-                // The server addresses the reply from the conversation (as the web app does).
+                // Without recipients the server addresses the reply from the conversation (as the web app does).
                 let vars = Variables {
                     conversation_id: ticket_id.clone(),
                     type_: if note {
@@ -661,7 +671,18 @@ impl Live {
                     thread_id: None,
                     send_to_channel: None,
                     attachments: None,
-                    email_details: None,
+                    email_details: recipients.map(|r| {
+                        ops::create_message::MessageEmailDetailsInput {
+                            mail_msg_id: None,
+                            in_reply_to: None,
+                            reply_to: None,
+                            from: None,
+                            to: Some(r.to.into_iter().map(Some).collect()),
+                            cc: Some(r.cc.into_iter().map(Some).collect()),
+                            bcc: Some(r.bcc.into_iter().map(Some).collect()),
+                            subject: None,
+                        }
+                    }),
                     sender_socket_id: None,
                     client_message_id: Some(client_id()),
                 };
@@ -1251,7 +1272,21 @@ mod tests {
         );
         assert_eq!(
             message(&json!({"_id": "h", "html": "<p>a &amp; b</p>"}), "c", "me").text,
-            "a & b\n"
+            "a & b"
+        );
+        let email = message(
+            &json!({"_id": "e", "html": "<div>Hi,<br>see <a href=\"https://x.example\">this</a></div><blockquote>old mail</blockquote>"}),
+            "c",
+            "me",
+        )
+        .text;
+        assert!(
+            email.contains("see [this]") && email.contains("https://x.example"),
+            "{email}"
+        );
+        assert!(
+            email.lines().any(|l| l.starts_with("> old mail")),
+            "{email}"
         );
     }
 

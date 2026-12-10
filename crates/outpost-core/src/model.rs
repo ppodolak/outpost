@@ -82,13 +82,22 @@ pub enum TicketStatus {
     Closed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct TicketMessage {
     pub from: String,
     pub at: i64,
     pub body: String,
     /// Internal note, never sent to the customer.
     pub note: bool,
+    #[serde(default)]
+    pub id: Id,
+    /// Sent by the team (email out), not received.
+    #[serde(default)]
+    pub outgoing: bool,
+    #[serde(default)]
+    pub to: Vec<String>,
+    #[serde(default)]
+    pub cc: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -227,6 +236,8 @@ pub enum Command {
         text: String,
         note: bool,
         files: Vec<std::path::PathBuf>,
+        /// `None`: the server addresses the reply from the conversation.
+        recipients: Option<crate::compose::Recipients>,
     },
     /// Fetch a channel's recent history (the UI opened it, nothing cached).
     LoadChannel {

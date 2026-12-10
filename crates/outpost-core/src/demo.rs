@@ -277,6 +277,7 @@ pub fn snapshot(now: i64) -> Snapshot {
             at: now - waiting,
             body: body.into(),
             note: false,
+            ..Default::default()
         }],
     };
     let mut tickets = vec![
@@ -327,6 +328,7 @@ pub fn snapshot(now: i64) -> Snapshot {
         body: "Checked the logs: session cookie is rejected, likely clock skew. Asking backend."
             .into(),
         note: true,
+        ..Default::default()
     });
 
     let activity = vec![
@@ -548,13 +550,19 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
             ticket_id,
             text,
             note,
+            recipients,
             ..
         } => update_ticket(state, &ticket_id, |t| {
+            let r = recipients.unwrap_or_else(|| crate::compose::reply_recipients(t, false));
             t.messages.push(TicketMessage {
                 from: "you".into(),
                 at: now(),
                 body: text,
                 note,
+                outgoing: !note,
+                to: if note { vec![] } else { r.to },
+                cc: if note { vec![] } else { r.cc },
+                ..Default::default()
             });
             if !note {
                 t.waiting_since = now();

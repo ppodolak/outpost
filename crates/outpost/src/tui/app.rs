@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use outpost_core::compose::Recipients;
 use outpost_core::model::*;
 
 use super::keymap::{self, Action, Binding, Keymap, Lookup, Tab};
@@ -57,6 +58,25 @@ pub struct Preview {
     pub lang: String,
     pub text: String,
     pub scroll: usize,
+}
+
+/// A Desk reply or note being written in `$EDITOR`.
+#[derive(Debug, Clone)]
+pub struct DeskCompose {
+    pub ticket_id: Id,
+    pub note: bool,
+    /// Recipients the header block started with.
+    pub defaults: Recipients,
+}
+
+/// Written, parsed, waiting for y/e/n.
+#[derive(Debug, Clone)]
+pub struct DeskPending {
+    pub compose: DeskCompose,
+    /// The editor text as written (header included), for `e` and drafts.
+    pub raw: String,
+    pub body: String,
+    pub recipients: Recipients,
 }
 
 /// Largest upload the client accepts (ADR-0015).
@@ -130,9 +150,9 @@ pub struct App {
     /// (channel, message) a pending `dd` will delete once confirmed.
     pub confirm_delete: Option<(Id, Id)>,
     /// Help desk reply (false) or note (true) being written in `$EDITOR` for a ticket.
-    pub desk_compose: Option<(Id, bool)>,
+    pub desk_compose: Option<DeskCompose>,
     /// Written and waiting for y/n: ticket, note?, text.
-    pub desk_pending: Option<(Id, bool, String)>,
+    pub desk_pending: Option<DeskPending>,
     pub results_title: String,
     typing_sent: Option<Instant>,
 }
@@ -446,24 +466,32 @@ impl App {
             Mode::Preview => self.on_preview_key(key),
             Mode::Confirm => {
                 self.mode = Mode::Normal;
-                if let Some((ticket_id, note, text)) = self.desk_pending.take() {
+                if let Some(p) = self.desk_pending.take() {
+                    let key_name = format!("desk/{}/{}", p.compose.ticket_id, p.compose.note);
                     return match key.code {
-                        KeyCode::Char('y') => vec![Command::DeskReply {
-                            ticket_id,
-                            text,
-                            note,
-                            files: vec![],
-                        }],
+                        KeyCode::Char('y') => {
+                            self.drafts.insert(key_name.clone(), String::new());
+                            self.dirty_drafts.push(key_name);
+                            // Explicit recipients only when the user changed them.
+                            let changed = p.recipients != p.compose.defaults;
+                            vec![Command::DeskReply {
+                                ticket_id: p.compose.ticket_id,
+                                text: p.body,
+                                note: p.compose.note,
+                                files: vec![],
+                                recipients: changed.then_some(p.recipients),
+                            }]
+                        }
                         KeyCode::Char('e') => {
                             // Back to the editor with the text kept.
-                            self.composer = text;
-                            self.desk_compose = Some((ticket_id, note));
+                            self.composer = p.raw;
+                            self.desk_compose = Some(p.compose);
                             self.editor_request = true;
                             vec![]
                         }
                         _ => {
-                            self.drafts.insert(format!("desk/{ticket_id}/{note}"), text);
-                            self.dirty_drafts.push(format!("desk/{ticket_id}/{note}"));
+                            self.drafts.insert(key_name.clone(), p.raw);
+                            self.dirty_drafts.push(key_name);
                             self.say("not sent; kept as a draft".into())
                         }
                     };
@@ -1003,9 +1031,10 @@ impl App {
                 self.mode = Mode::Insert;
             }
             Action::Insert => return self.say("switch to Chat (2) to write a message".into()),
-            Action::ReplyInThread if self.tab == Tab::Desk => return self.desk_write(false),
-            Action::DeskNote if self.tab == Tab::Desk => return self.desk_write(true),
-            Action::DeskNote => {}
+            Action::ReplyInThread if self.tab == Tab::Desk => return self.desk_write(false, false),
+            Action::DeskReplyAll if self.tab == Tab::Desk => return self.desk_write(false, true),
+            Action::DeskNote if self.tab == Tab::Desk => return self.desk_write(true, false),
+            Action::DeskNote | Action::DeskReplyAll => {}
             Action::ReplyInThread => {
                 if self.tab == Tab::Chat
                     && let Some(m) = self.selected_message()
@@ -1323,24 +1352,44 @@ impl App {
     /// Text back from `$EDITOR`: replaces the composer, keeps insert mode.
     pub fn set_composer_from_editor(&mut self, text: String) {
         let text = text.trim_end_matches('\n').to_owned();
-        if let Some((ticket_id, note)) = self.desk_compose.take() {
-            // Desk replies go out as email: confirm before sending (ADR-0010).
-            self.composer = self
-                .drafts
-                .get(&self.composer_key)
-                .cloned()
-                .unwrap_or_default();
-            if text.trim().is_empty() {
+        let Some(compose) = self.desk_compose.take() else {
+            self.composer = text;
+            self.mode = Mode::Insert;
+            return;
+        };
+        // Desk replies go out as email: parse the header, then confirm (ADR-0010).
+        let parsed = if compose.note {
+            Ok((compose.defaults.clone(), text.trim().to_owned()))
+        } else {
+            outpost_core::compose::parse_reply(&text, &compose.defaults)
+        };
+        self.composer = self
+            .drafts
+            .get(&self.composer_key)
+            .cloned()
+            .unwrap_or_default();
+        match parsed {
+            Err(e) => {
+                // Reopen the editor with the problem written at the top.
+                self.composer = outpost_core::compose::with_error(&text, &e);
+                self.desk_compose = Some(compose);
+                self.editor_request = true;
+                self.flash = Some((e, Instant::now()));
+            }
+            Ok((_, body)) if body.is_empty() => {
                 self.mode = Mode::Normal;
                 self.say("empty, nothing sent".into());
-                return;
             }
-            self.desk_pending = Some((ticket_id, note, text));
-            self.mode = Mode::Confirm;
-            return;
+            Ok((recipients, body)) => {
+                self.desk_pending = Some(DeskPending {
+                    compose,
+                    raw: text,
+                    body,
+                    recipients,
+                });
+                self.mode = Mode::Confirm;
+            }
         }
-        self.composer = text;
-        self.mode = Mode::Insert;
     }
 
     /// The editor gave up: forget a Desk compose in progress.
@@ -1355,19 +1404,32 @@ impl App {
         }
     }
 
-    fn desk_write(&mut self, note: bool) -> Vec<Command> {
-        let Some(t) = self.selected_ticket() else {
+    fn desk_write(&mut self, note: bool, all: bool) -> Vec<Command> {
+        let Some(t) = self.selected_ticket().cloned() else {
             return vec![];
         };
-        let id = t.id.clone();
+        let defaults = if note {
+            Recipients::default()
+        } else {
+            outpost_core::compose::reply_recipients(&t, all)
+        };
         // The editor works on the composer buffer; park the chat draft first.
         self.sync_composer();
-        self.composer = self
+        let draft = self
             .drafts
-            .get(&format!("desk/{id}/{note}"))
-            .cloned()
-            .unwrap_or_default();
-        self.desk_compose = Some((id, note));
+            .get(&format!("desk/{}/{note}", t.id))
+            .filter(|d| !d.trim().is_empty())
+            .cloned();
+        self.composer = match (draft, note) {
+            (Some(d), _) => d,
+            (None, true) => String::new(),
+            (None, false) => outpost_core::compose::header_template(&defaults, ""),
+        };
+        self.desk_compose = Some(DeskCompose {
+            ticket_id: t.id,
+            note,
+            defaults,
+        });
         self.editor_request = true;
         vec![]
     }
@@ -2120,6 +2182,28 @@ mod tests {
         assert!(
             a.typing_in("backend", Some("b4")).is_empty(),
             "posting clears typing"
+        );
+    }
+
+    #[test]
+    fn desk_reply_header_errors_reopen_editor_and_changes_are_sent() {
+        let mut a = app();
+        typed(&mut a, "3");
+        typed(&mut a, "R");
+        assert!(a.composer.starts_with("To: "), "{}", a.composer);
+        let edited = format!(
+            "{}Thanks!",
+            a.composer.replace("Cc: ", "Cc: boss@acme.io, oops")
+        );
+        a.set_composer_from_editor(edited);
+        assert!(a.editor_request, "bad address reopens the editor");
+        assert!(a.composer.starts_with("# error:"), "{}", a.composer);
+        a.editor_request = false;
+        let fixed = a.composer.replace(", oops", "");
+        a.set_composer_from_editor(fixed);
+        let cmds = typed(&mut a, "y");
+        assert!(
+            matches!(&cmds[..], [Command::DeskReply { recipients: Some(r), .. }] if r.cc == vec!["boss@acme.io".to_owned()])
         );
     }
 
