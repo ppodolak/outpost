@@ -28,8 +28,8 @@ channels: release binaries, Homebrew tap, `cargo install`, install script.
 - **Install script** `install.sh`: POSIX `sh`, detects OS/arch with `uname`,
   downloads the matching tarball, verifies the SHA-256, installs to
   `~/.local/bin` (or `$OUTPOST_INSTALL_DIR`), never uses `sudo` itself.
-- **crates.io:** `cargo install outpost-cli` (crate name to confirm
-  availability; binary name stays `outpost`).
+- **crates.io:** the name `outpost` is taken; until a crate name is chosen,
+  `cargo install --git https://github.com/ppodolak/outpost outpost`.
 - **Versioning:** SemVer. The JSON output (ADR-0011) and config format
   (ADR-0007) are the public contract. `CHANGELOG.md` per release.
 - `outpost --version` prints version, commit and the schema hash

@@ -32,6 +32,19 @@ fragment TypeRef on __Type {
 }
 "#;
 
+/// The schema this build's operations were checked against (ADR-0016).
+const COMMITTED: &str = include_str!("../../../graphql/schema.graphql");
+
+/// Short fingerprint of the committed schema, shown by `outpost --version`.
+pub fn committed_hash() -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(COMMITTED.as_bytes())
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 const BUILTIN_SCALARS: [&str; 5] = ["String", "Int", "Float", "Boolean", "ID"];
 
 fn named<'a>(t: &'a Type<'static, String>) -> &'a str {

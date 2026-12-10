@@ -11,7 +11,7 @@ use outpost_core::config::{self, Resolved};
 use outpost_core::{Error, Result, auth, creds, graphql, schema, socket};
 
 #[derive(Parser)]
-#[command(name = "outpost", version, about = "Terminal client for Inbox")]
+#[command(name = "outpost", version, long_version = long_version(), about = "Terminal client for Inbox")]
 struct Cli {
     /// Profile from config.toml (overrides OUTPOST_PROFILE and default_profile).
     #[arg(long, global = true)]
@@ -119,6 +119,17 @@ enum DebugCmd {
         #[arg(long)]
         check: bool,
     },
+}
+
+/// `outpost --version`: release plus the schema fingerprint, so a bug report
+/// says which Inbox API this build expects.
+fn long_version() -> &'static str {
+    let v = format!(
+        "{} (inbox schema {})",
+        env!("CARGO_PKG_VERSION"),
+        schema::committed_hash()
+    );
+    Box::leak(v.into_boxed_str())
 }
 
 #[tokio::main]

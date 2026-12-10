@@ -7,6 +7,20 @@ keyboard-driven UI. macOS and Linux.
 > live connection is built and tested against a fake server; signing in to a
 > real Inbox needs a client id and secret from an admin (see `docs/plan.md`).
 
+## Install
+
+From the first release on (macOS and Linux, arm64 and x86_64; Linux binaries are static):
+
+```sh
+brew install ppodolak/tap/outpost
+# or
+curl -LsSf https://github.com/ppodolak/outpost/releases/latest/download/outpost-installer.sh | sh
+# or, with Rust installed
+cargo install --git https://github.com/ppodolak/outpost outpost
+```
+
+The installer puts `outpost` in `~/.local/bin`.
+
 ## Try it
 
 ```sh

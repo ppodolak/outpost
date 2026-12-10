@@ -145,6 +145,16 @@ all `--json` outputs validated against the documented schemas in tests.
 
 ## M6 — Distribution (≈1 week, can overlap M5)
 
+**Status (2026-12-10):** `cargo-dist` 0.34 set up (`dist-workspace.toml`,
+`.github/workflows/release.yml`): on a `v*` tag it builds the four static
+targets, a shell installer (to `~/.local/bin`), a Homebrew formula and
+checksums, and publishes them to a GitHub release. `outpost --version` shows
+the schema fingerprint. README install section and CHANGELOG added.
+**Needs you:** create the `ppodolak/homebrew-tap` repository and a
+`HOMEBREW_TAP_TOKEN` secret; push the first tag (the aarch64 musl build is
+only proven by that run); macOS signing/notarization credentials (optional).
+crates.io: the name `outpost` is taken.
+
 - `cargo-dist` release workflow: 4 targets, musl static, checksums.
 - `install.sh`, Homebrew tap, crates.io name, `--version` with schema commit.
 - macOS signing/notarization when credentials exist.
