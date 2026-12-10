@@ -135,6 +135,10 @@ type CreateMessage {
 
 union CreateMessageErrorUnion = Error | CreateMessage
 
+type CustomEmoji {
+  name: String!
+}
+
 type CustomStatus {
   emoji: String!
   text: String
@@ -368,6 +372,12 @@ type MyReadState {
   unread: Boolean!
 }
 
+type Organization {
+  customEmojis: [CustomEmoji!]!
+}
+
+union OrganizationErrorUnion = Error | Organization
+
 type PageInfo {
   nextCursor: String
   hasNextPage: Boolean!
@@ -395,6 +405,7 @@ type Query {
   conversationListEmail(status: String, limit: Int!, previousCursor: String, nextCursor: String, conversationId: String, channel: String, teamId: ID, teammateId: ID, search: String, sort: ConversationSortInput, unreadOnly: Boolean): ConversationListEmailErrorUnion
   channels(type: [String], search: String, status: [String], pagination: ChannelListPaginationInput, sort: ChannelListSortInput): ChannelListErrorUnion
   chatUnread: ChatUnreadErrorUnion
+  organization: OrganizationErrorUnion
   searchMessages(searchQuery: String, msgType: String!, tagId: String, filters: SearchFiltersInput, pagination: SearchPaginationInput!): MessageListSearchErrorUnion
   getAllTags(status: String!, pagination: TagsListPaginationInput!, sortBy: String, sortOrder: SortDirectionEnum, searchQuery: String, createdByUserId: String): AllTagsResponseTypeErrorUnion
   messageReminders(conversationId: ID!): [MessageReminder!]!

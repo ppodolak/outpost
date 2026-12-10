@@ -1,0 +1,6 @@
+query CustomEmojis {
+  organization {
+    __typename
+    ... on Organization { customEmojis { name } }
+  }
+}

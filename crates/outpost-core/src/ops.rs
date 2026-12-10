@@ -333,3 +333,12 @@ pub struct CompleteMessageReminder;
     skip_serializing_none
 )]
 pub struct MessageReminders;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/CustomEmojis.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct CustomEmojis;

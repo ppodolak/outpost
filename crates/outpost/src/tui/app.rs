@@ -1189,6 +1189,24 @@ impl App {
             (Some("pins"), _) => return self.apply(Action::ShowPins),
             (Some("dnd"), arg) => return self.dnd(arg),
             (Some("remind"), arg) => return self.remind(arg),
+            // Any reaction, including the organisation's own emoji: `:react :frytka:` or `:react 🎉`.
+            (Some("react"), Some(emoji)) => {
+                if let Some(m) = self.selected_message() {
+                    let known = emoji.strip_prefix(':').and_then(|e| e.strip_suffix(':'));
+                    let emoji = match known
+                        .and_then(|k| super::markdown::SHORTCODES.iter().find(|(n, _)| *n == k))
+                    {
+                        Some((_, e)) => (*e).to_owned(),
+                        None => emoji.to_owned(),
+                    };
+                    return vec![Command::React {
+                        channel_id: m.channel_id.clone(),
+                        message_id: m.id.clone(),
+                        emoji,
+                    }];
+                }
+                return self.say("select a message first (Chat)".into());
+            }
             (Some("ai"), Some(_)) => {
                 let question = line
                     .split_once(char::is_whitespace)
@@ -1869,6 +1887,7 @@ impl App {
             _ => super::markdown::SHORTCODES
                 .iter()
                 .map(|(k, _)| format!(":{k}: "))
+                .chain(self.data.custom_emoji.iter().map(|n| format!(":{n}: ")))
                 .collect(),
         };
         options.retain(|o| o[1..].to_lowercase().starts_with(&prefix));
@@ -2731,6 +2750,25 @@ mod tests {
         assert_eq!(dropped_files(&format!("see {ad}")), None);
         assert_eq!(dropped_files("hello world"), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn custom_emoji_complete_and_react() {
+        let mut a = app();
+        typed(&mut a, "2");
+        typed(&mut a, "l");
+        typed(&mut a, "i");
+        typed(&mut a, ":partyp");
+        a.on_key(code(KeyCode::Tab));
+        assert_eq!(a.composer, ":partyparrot: ");
+        a.on_key(code(KeyCode::Esc));
+        assert!(
+            matches!(&a.run_command("react :partyparrot:")[..], [Command::React { emoji, .. }] if emoji == ":partyparrot:")
+        );
+        // Standard shortcodes become the emoji itself.
+        assert!(
+            matches!(&a.run_command("react :tada:")[..], [Command::React { emoji, .. }] if emoji == "🎉")
+        );
     }
 
     #[test]

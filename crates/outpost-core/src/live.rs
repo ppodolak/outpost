@@ -603,6 +603,24 @@ impl Live {
                 vec![]
             }
         };
+        // Optional too. ponytail: loaded at start only; CustomEmojisUpdated is ignored until a restart.
+        let custom_emoji: Vec<String> = match self
+            .api
+            .run::<ops::CustomEmojis>(ops::custom_emojis::Variables {})
+            .await
+        {
+            Ok(d) => d["organization"]["customEmojis"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| s(&e["name"]))
+                .filter(|n| !n.is_empty())
+                .collect(),
+            Err(e) => {
+                tracing::warn!("custom emoji: {e}");
+                vec![]
+            }
+        };
         // ponytail: Activity starts empty live and fills from socket events; add a mentions query when the API has one.
         self.state = Snapshot {
             me,
@@ -612,6 +630,7 @@ impl Live {
             tickets,
             activity: vec![],
             tags,
+            custom_emoji,
         };
         Ok(self.state.clone())
     }
@@ -815,12 +834,16 @@ impl Live {
                 let mine = self
                     .find(&channel_id, &message_id)
                     .is_some_and(|m| m.reactions.iter().any(|r| r.emoji == emoji && r.mine));
+                // The organisation's own emoji go as their `:name:` shortcode in both fields.
+                let custom_code =
+                    (emoji.len() > 2 && emoji.starts_with(':') && emoji.ends_with(':'))
+                        .then(|| emoji.clone());
                 let data = if mine {
                     self.api
                         .run::<ops::DeleteReaction>(ops::delete_reaction::Variables {
                             message_id: message_id.clone(),
                             emoji: Some(emoji.clone()),
-                            code: None,
+                            code: custom_code.clone(),
                         })
                         .await?
                 } else {
@@ -828,7 +851,7 @@ impl Live {
                         .run::<ops::AddReaction>(ops::add_reaction::Variables {
                             message_id: message_id.clone(),
                             emoji: Some(emoji.clone()),
-                            code: None,
+                            code: custom_code.clone(),
                         })
                         .await?
                 };

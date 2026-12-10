@@ -398,6 +398,7 @@ pub fn snapshot(now: i64) -> Snapshot {
         tickets,
         activity,
         tags,
+        custom_emoji: vec!["partyparrot".into()],
     }
 }
 

@@ -228,6 +228,8 @@ pub struct Snapshot {
     pub activity: Vec<Activity>,
     /// The organisation's tag catalog.
     pub tags: Vec<Tag>,
+    /// Names of the organisation's own emoji; messages carry them as `:name:`.
+    pub custom_emoji: Vec<String>,
 }
 
 /// Changes pushed by a backend (socket events in production).
