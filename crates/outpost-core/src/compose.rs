@@ -135,7 +135,7 @@ mod tests {
             outgoing: false,
             to: to.iter().map(|s| (*s).into()).collect(),
             cc: cc.iter().map(|s| (*s).into()).collect(),
-            id: String::new(),
+            ..Default::default()
         };
         Ticket {
             id: "t".into(),
