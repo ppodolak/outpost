@@ -254,6 +254,12 @@ async fn run(cli: Cli) -> Result<()> {
                         .args(&argv[1..])
                         .status()?;
                     println!("ran {} ({st})", argv[0]);
+                    if argv[0] == "terminal-notifier" && !st.success() {
+                        println!(
+                            "macOS has not allowed terminal-notifier yet: System Settings → Notifications → \
+                             terminal-notifier → Allow Notifications. Until then outpost shows plain banners."
+                        );
+                    }
                     if cfg!(target_os = "macos") && custom.is_none() && argv[0] == "osascript" {
                         println!(
                             "For pictures (sender's avatar) in notifications: brew install terminal-notifier"

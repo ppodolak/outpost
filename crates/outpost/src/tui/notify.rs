@@ -39,6 +39,10 @@ fn on_path(program: &str) -> bool {
 
 /// The argv that shows `n`, or `None` for the terminal bell.
 pub fn command_for(n: &Notice, custom: Option<&[String]>) -> Option<Vec<String>> {
+    command_with(n, custom, true)
+}
+
+fn command_with(n: &Notice, custom: Option<&[String]>, pictures: bool) -> Option<Vec<String>> {
     // Without a subtitle line (notify-send, own commands) it goes in the title.
     let full_title = if n.subtitle.is_empty() {
         n.title.clone()
@@ -54,7 +58,7 @@ pub fn command_for(n: &Notice, custom: Option<&[String]>) -> Option<Vec<String>>
     let image = n.image.as_ref().map(|p| p.display().to_string());
     if cfg!(target_os = "macos") {
         // osascript cannot show a picture; terminal-notifier (Homebrew) can.
-        if on_path("terminal-notifier") {
+        if pictures && on_path("terminal-notifier") {
             let mut v: Vec<String> = [
                 "terminal-notifier",
                 "-title",
@@ -89,25 +93,33 @@ pub fn command_for(n: &Notice, custom: Option<&[String]>) -> Option<Vec<String>>
 
 /// Shows the notice without blocking the UI.
 pub fn deliver(n: &Notice, custom: Option<&[String]>) {
-    match command_for(n, custom) {
-        Some(argv) => {
-            let spawned = Command::new(&argv[0])
-                .args(&argv[1..])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
-            match spawned {
-                // Reaped on a thread so no zombie is left behind.
-                Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
-                Err(e) => {
-                    tracing::debug!("notifier {}: {e}", argv[0]);
-                    bell();
-                }
+    let Some(argv) = command_for(n, custom) else {
+        return bell();
+    };
+    let fallback = (argv[0] == "terminal-notifier")
+        .then(|| command_with(n, None, false))
+        .flatten();
+    // Waited for on a thread: no zombie, and a terminal-notifier that macOS
+    // has not allowed yet falls back to the plain banner.
+    std::thread::spawn(move || {
+        if !run(&argv) {
+            match fallback {
+                Some(f) if run(&f) => {}
+                _ => bell(),
             }
         }
-        None => bell(),
-    }
+    });
+}
+
+fn run(argv: &[String]) -> bool {
+    Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .inspect_err(|e| tracing::debug!("notifier {}: {e}", argv[0]))
+        .is_ok_and(|s| s.success())
 }
 
 fn bell() {
