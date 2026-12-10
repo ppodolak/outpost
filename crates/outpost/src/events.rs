@@ -168,6 +168,10 @@ impl Hooks {
 }
 
 async fn run_hook(argv: &[String], input: &str) -> std::io::Result<()> {
+    run_hook_within(argv, input, Duration::from_secs(10)).await
+}
+
+async fn run_hook_within(argv: &[String], input: &str, limit: Duration) -> std::io::Result<()> {
     use tokio::io::AsyncWriteExt;
     let (program, args) = argv
         .split_first()
@@ -182,9 +186,12 @@ async fn run_hook(argv: &[String], input: &str) -> std::io::Result<()> {
     if let Some(mut stdin) = child.stdin.take() {
         stdin.write_all(input.as_bytes()).await?;
     }
-    match tokio::time::timeout(Duration::from_secs(10), child.wait()).await {
+    match tokio::time::timeout(limit, child.wait()).await {
         Ok(status) => status.map(|_| ()),
-        Err(_) => Err(std::io::Error::other("timed out after 10 s; killed")),
+        Err(_) => Err(std::io::Error::other(format!(
+            "timed out after {} s; killed",
+            limit.as_secs()
+        ))),
     }
 }
 
@@ -336,7 +343,11 @@ mod tests {
         let _ = std::fs::remove_file(out);
         let slow = vec!["sleep".to_owned(), "30".to_owned()];
         let started = std::time::Instant::now();
-        assert!(run_hook(&slow, "").await.is_err());
-        assert!(started.elapsed() < Duration::from_secs(12));
+        assert!(
+            run_hook_within(&slow, "", Duration::from_millis(300))
+                .await
+                .is_err()
+        );
+        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }
