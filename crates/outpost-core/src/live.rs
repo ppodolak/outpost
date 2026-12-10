@@ -200,6 +200,7 @@ pub fn ticket_message(m: &Value) -> TicketMessage {
         outgoing: m["type"] == "EmailOut",
         to: list(&m["emailDetails"]["to"]),
         cc: list(&m["emailDetails"]["cc"]),
+        tags: list(&m["tags"]),
         from: opt(&m["userName"])
             .or_else(|| opt(&m["emailDetails"]["from"]))
             .or_else(|| opt(&m["userEmail"]))
@@ -523,6 +524,34 @@ impl Live {
             tickets.push(ticket(c));
         }
 
+        // The tag catalog is optional: a failure leaves tags unnamed, not the app unusable.
+        let tags: Vec<Tag> = match self
+            .api
+            .run::<ops::AllTags>(ops::all_tags::Variables {
+                status: "active".into(),
+                page: Some(1),
+                per_page: Some(500),
+            })
+            .await
+        {
+            Ok(data) => ok(&data, "getAllTags")
+                .map(|t| {
+                    t["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|x| Tag {
+                            id: s(&x["_id"]),
+                            name: s(&x["name"]),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Err(e) => {
+                tracing::warn!("tags: {e}");
+                vec![]
+            }
+        };
         // ponytail: Activity starts empty live and fills from socket events; add a mentions query when the API has one.
         self.state = Snapshot {
             me,
@@ -531,6 +560,7 @@ impl Live {
             messages: BTreeMap::new(),
             tickets,
             activity: vec![],
+            tags,
         };
         Ok(self.state.clone())
     }
@@ -611,6 +641,7 @@ impl Live {
             .iter()
             .map(ticket_message)
             .collect();
+        ticket_tag_names(&mut t, &self.state.tags);
         upsert_ticket(&mut self.state, t.clone());
         Ok(vec![Event::TicketUpdated(t)])
     }
@@ -645,6 +676,8 @@ impl Live {
                     return Ok(vec![]);
                 };
                 t.messages = msgs;
+                let catalog = self.state.tags.clone();
+                ticket_tag_names(t, &catalog);
                 Ok(vec![Event::TicketUpdated(t.clone())])
             }
             send @ Command::Send { .. } => self.send(send, client_id()).await,
@@ -888,6 +921,46 @@ impl Live {
                     let _ = tx.send(("typing_update".into(), payload));
                 }
                 Ok(vec![])
+            }
+            Command::SetTicketTags {
+                ticket_id,
+                add,
+                remove,
+            } => {
+                let ids = |names: &[String]| -> Result<Vec<Option<String>>> {
+                    names
+                        .iter()
+                        .map(|n| {
+                            self.state
+                                .tags
+                                .iter()
+                                .find(|t| t.name.eq_ignore_ascii_case(n) || &t.id == n)
+                                .map(|t| Some(t.id.clone()))
+                                .ok_or_else(|| Error::NotFound(format!("no tag `{n}`")))
+                        })
+                        .collect()
+                };
+                let (add, remove) = (ids(&add)?, ids(&remove)?);
+                // Tags live on messages: tag the newest one of the conversation.
+                let newest = self
+                    .history(&ticket_id, None)
+                    .await?
+                    .iter()
+                    .max_by_key(|m| ts(&m["createdAt"]))
+                    .map(|m| s(&m["_id"]));
+                let message_id = newest.ok_or_else(|| {
+                    Error::NotFound("the conversation has no messages to tag".into())
+                })?;
+                let data = self
+                    .api
+                    .run::<ops::UpdateMessageTags>(ops::update_message_tags::Variables {
+                        message_id,
+                        add_tag_ids: Some(add),
+                        remove_tag_ids: Some(remove),
+                    })
+                    .await?;
+                mutation_ok(&data, "updateMessageTags")?;
+                self.refresh_ticket(&ticket_id).await
             }
             Command::SetPresence(p) => {
                 use ops::set_availability::{TeamChatAvailability as A, Variables};
@@ -1222,6 +1295,22 @@ fn toggle_reaction(m: &mut Message, emoji: &str, add: bool) {
         }),
         None => {}
     }
+}
+
+/// A ticket's tags: names of every tag on its messages.
+fn ticket_tag_names(t: &mut Ticket, catalog: &[Tag]) {
+    let mut names: Vec<String> = Vec::new();
+    for id in t.messages.iter().flat_map(|m| &m.tags) {
+        let name = catalog
+            .iter()
+            .find(|c| &c.id == id)
+            .map(|c| c.name.clone())
+            .unwrap_or_else(|| id.clone());
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    t.tags = names;
 }
 
 fn upsert_ticket(state: &mut Snapshot, t: Ticket) {

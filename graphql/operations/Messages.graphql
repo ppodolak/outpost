@@ -8,7 +8,7 @@ query Messages($conversationId: String!, $threadId: String, $limit: Int!, $previ
         __typename
         ... on Message {
           _id userId userName userEmail content html createdAt type status
-          threadId isPinned
+          threadId isPinned tags
           threadMeta { replyCount lastReplyAt }
           reactions { emoji code owners { _id username } }
           attachments { _id name mime size downloadUrl }

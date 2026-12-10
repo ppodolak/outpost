@@ -98,6 +98,15 @@ pub struct TicketMessage {
     pub to: Vec<String>,
     #[serde(default)]
     pub cc: Vec<String>,
+    /// Tag ids on this message (Inbox tags messages, not conversations).
+    #[serde(default)]
+    pub tags: Vec<Id>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Tag {
+    pub id: Id,
+    pub name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +159,8 @@ pub struct Snapshot {
     pub messages: BTreeMap<Id, Vec<Message>>,
     pub tickets: Vec<Ticket>,
     pub activity: Vec<Activity>,
+    /// The organisation's tag catalog.
+    pub tags: Vec<Tag>,
 }
 
 /// Changes pushed by a backend (socket events in production).
@@ -238,6 +249,12 @@ pub enum Command {
         files: Vec<std::path::PathBuf>,
         /// `None`: the server addresses the reply from the conversation.
         recipients: Option<crate::compose::Recipients>,
+    },
+    /// Help desk tags, by name; applied to the ticket's latest message.
+    SetTicketTags {
+        ticket_id: Id,
+        add: Vec<String>,
+        remove: Vec<String>,
     },
     /// Fetch a channel's recent history (the UI opened it, nothing cached).
     LoadChannel {

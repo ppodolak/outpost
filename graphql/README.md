@@ -10,5 +10,9 @@ Regenerate after changing operations:
 cargo run -- debug schema --from <inbox checkout>/apps/backend/schema.graphql
 ```
 
+If the build fails because an operation uses a field the committed schema
+lacks, regenerate with the binary you already have
+(`target/debug/outpost debug schema --from …`) instead of `cargo run`.
+
 Without `--from` it uses live introspection with the current profile. Never
 commit the output of `--full`.

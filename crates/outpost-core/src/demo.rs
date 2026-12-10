@@ -375,6 +375,13 @@ pub fn snapshot(now: i64) -> Snapshot {
         },
     ];
 
+    let tags = ["billing", "auth", "vip", "bug", "refund"]
+        .iter()
+        .map(|t| Tag {
+            id: format!("tag-{t}"),
+            name: (*t).into(),
+        })
+        .collect();
     Snapshot {
         me: "me".into(),
         users,
@@ -382,6 +389,7 @@ pub fn snapshot(now: i64) -> Snapshot {
         messages,
         tickets,
         activity,
+        tags,
     }
 }
 
@@ -566,6 +574,18 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
             });
             if !note {
                 t.waiting_since = now();
+            }
+        }),
+        Command::SetTicketTags {
+            ticket_id,
+            add,
+            remove,
+        } => update_ticket(state, &ticket_id, |t| {
+            t.tags.retain(|x| !remove.contains(x));
+            for name in add {
+                if !t.tags.contains(&name) {
+                    t.tags.push(name);
+                }
             }
         }),
         Command::MarkRead { .. }

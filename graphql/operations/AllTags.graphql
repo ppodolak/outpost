@@ -1,0 +1,7 @@
+query AllTags($status: String!, $page: Int, $perPage: Int) {
+  getAllTags(status: $status, pagination: { page: $page, perPage: $perPage }) {
+    __typename
+    ... on AllTagsResponseType { items { _id name color } }
+    ... on Error { errorCode errorMessage }
+  }
+}

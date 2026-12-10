@@ -103,6 +103,12 @@ pub enum DeskCmd {
     },
     /// Add an internal note (never sent to the customer).
     Note { id: String, text: Option<String> },
+    /// Add (`+name`) or remove (`-name`) tags, e.g. `desk tag <id> +billing -vip`.
+    Tag {
+        id: String,
+        #[arg(allow_hyphen_values = true, required = true)]
+        changes: Vec<String>,
+    },
     /// Change status or assignee.
     Set {
         id: String,
@@ -794,6 +800,54 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
             match ev.into_iter().last() {
                 Some(Event::TicketUpdated(t)) if json => print_json(&to_json(&t)),
                 _ => eprintln!("{} added to {id}", if note { "note" } else { "reply" }),
+            }
+        }
+        DeskCmd::Tag { id, changes } => {
+            find(src.snap(), &id)?;
+            let (mut add, mut remove) = (Vec::new(), Vec::new());
+            for c in changes {
+                match c.split_at(c.len().min(1)) {
+                    ("+", name) if !name.is_empty() => add.push(name.to_owned()),
+                    ("-", name) if !name.is_empty() => remove.push(name.to_owned()),
+                    _ => {
+                        return Err(Error::Config(format!(
+                            "`{c}`: write +name to add or -name to remove"
+                        )));
+                    }
+                }
+            }
+            let known: Vec<&str> = src.snap().tags.iter().map(|t| t.name.as_str()).collect();
+            if let Some(bad) = add
+                .iter()
+                .chain(&remove)
+                .find(|n| !known.iter().any(|k| k.eq_ignore_ascii_case(n)))
+            {
+                return Err(Error::NotFound(format!(
+                    "no tag `{bad}`; known: {}",
+                    known.join(", ")
+                )));
+            }
+            match src
+                .exec(Command::SetTicketTags {
+                    ticket_id: id.clone(),
+                    add,
+                    remove,
+                })
+                .await?
+                .into_iter()
+                .last()
+            {
+                Some(Event::TicketUpdated(t)) if json => print_json(&to_json(&t)),
+                Some(Event::TicketUpdated(t)) => eprintln!(
+                    "{} tags: {}",
+                    t.id,
+                    if t.tags.is_empty() {
+                        "none".into()
+                    } else {
+                        t.tags.join(", ")
+                    }
+                ),
+                _ => eprintln!("updated {id}"),
             }
         }
         DeskCmd::Set { id, status, assign } => {

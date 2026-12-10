@@ -100,12 +100,15 @@ survive quit.
 
 ## M4 — Help Desk (≈2–3 weeks)
 
-**Status (2026-12-09):** list, read, status, assign, reply and internal note
-done (TUI: `r` / `n` open `$EDITOR`, then a y/e/n confirmation; commands
-`desk reply` / `desk note`). The server addresses replies from the
-conversation, as the web app does. Not yet: reply-all and Cc override,
-forward, new outbound email, tags, HTML email to text, `To/Cc/Subject` header
-block in the editor.
+**Status (2026-12-10):** list, read, status, assign, reply, reply-all with a
+`To/Cc/Bcc` header block in `$EDITOR` (bad headers reopen the editor with the
+error on top), internal notes, tags (picker `t`, `desk tag +a -b`; Inbox tags
+messages, so the newest message is tagged and a ticket shows the union), and
+HTML email shown as text with link targets as footnotes. Commands
+`desk reply [--all --to --cc --bcc]`, `desk note`, `desk tag`.
+**Blocked on Inbox:** forward and new outbound email have no GraphQL
+mutation (only the public `/v1` API with an API key), and replies have no
+per-message subject field.
 
 - Core: inboxes, conversation list with status/assignee/tag filters, thread,
   status changes, assign, tags (cache + socket updates).

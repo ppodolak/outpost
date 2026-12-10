@@ -162,6 +162,11 @@ impl Cache {
             [&snap.me],
         )
         .map_err(db)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('tags', ?1)",
+            [json(&snap.tags)?],
+        )
+        .map_err(db)?;
         for u in snap.users.values() {
             tx.execute(
                 "INSERT INTO users (id, json) VALUES (?1, ?2)",
@@ -214,6 +219,14 @@ impl Cache {
             me,
             ..Default::default()
         };
+        let tags: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = 'tags'", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(db)?;
+        snap.tags = tags.map(|t| parse(&t)).transpose()?.unwrap_or_default();
         for j in rows("SELECT json FROM users")? {
             let u: User = parse(&j)?;
             snap.users.insert(u.id.clone(), u);

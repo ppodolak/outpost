@@ -199,6 +199,7 @@ pub fn draw(f: &mut Frame, app: &App, media: &mut Media) {
         Mode::Viewer => draw_viewer(f, app, media),
         Mode::Preview => draw_preview(f, app),
         Mode::Attach => draw_attach(f, app, body),
+        Mode::Tags => draw_tags(f, app, body),
         _ => {}
     }
     draw_which_key(f, app, body);
@@ -260,6 +261,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         }
         Mode::Viewer => ("VIEW", Color::Magenta),
         Mode::Confirm => ("CONFIRM", Color::Red),
+        Mode::Tags => ("TAGS", Color::Magenta),
         Mode::Preview => ("PREVIEW", Color::Magenta),
         Mode::Search => ("SEARCH", Color::Yellow),
         Mode::Insert => ("INSERT", Color::Green),
@@ -1207,6 +1209,44 @@ fn draw_preview(f: &mut Frame, app: &App) {
         })
         .collect();
     f.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_tags(f: &mut Frame, app: &App, body: Rect) {
+    let h = (app.data.tags.len() as u16 + 2).min(body.height);
+    let area = centered(body, 44, h);
+    f.render_widget(Clear, area);
+    let block = panel(
+        Line::from(Span::styled(
+            " Tags · space toggles · enter saves · esc ",
+            bold(),
+        )),
+        true,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let lines: Vec<Line> = app
+        .data
+        .tags
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let mark = if app.tag_marks.contains(&t.name) {
+                "[x]"
+            } else {
+                "[ ]"
+            };
+            let mut l = Line::from(vec![
+                Span::styled(format!(" {mark} "), fg(ACCENT)),
+                Span::styled(format!("#{}", clean(&t.name)), fg(Color::Magenta)),
+            ]);
+            if i == app.tag_sel {
+                l = l.style(Style::new().add_modifier(Modifier::REVERSED));
+            }
+            l
+        })
+        .collect();
+    let offset = scroll_for(app.tag_sel, lines.len(), inner.height as usize);
+    f.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), inner);
 }
 
 fn draw_attach(f: &mut Frame, app: &App, body: Rect) {

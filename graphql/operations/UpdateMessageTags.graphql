@@ -1,0 +1,7 @@
+mutation UpdateMessageTags($messageId: String!, $addTagIds: [String], $removeTagIds: [String]) {
+  updateMessageTags(messageId: $messageId, addTagIds: $addTagIds, removeTagIds: $removeTagIds) {
+    __typename
+    ... on MessageUpdateTags { success tags errors { errorCode errorMessage } }
+    ... on Error { errorCode errorMessage }
+  }
+}

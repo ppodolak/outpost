@@ -31,6 +31,8 @@ pub enum Mode {
     Preview,
     /// Waiting for y/n on a destructive action.
     Confirm,
+    /// Choosing a ticket's tags.
+    Tags,
 }
 
 /// Work the run loop does for the UI: file I/O and external programs.
@@ -154,6 +156,9 @@ pub struct App {
     /// Written and waiting for y/n: ticket, note?, text.
     pub desk_pending: Option<DeskPending>,
     pub results_title: String,
+    pub tag_sel: usize,
+    /// Tag names ticked in the picker.
+    pub tag_marks: Vec<String>,
     typing_sent: Option<Instant>,
 }
 
@@ -203,6 +208,8 @@ impl App {
             desk_compose: None,
             desk_pending: None,
             results_title: String::new(),
+            tag_sel: 0,
+            tag_marks: Vec::new(),
             typing_sent: None,
         };
         app.sort_tickets();
@@ -505,6 +512,7 @@ impl App {
                 }
             }
             Mode::Results => self.on_results_key(key),
+            Mode::Tags => self.on_tags_key(key),
             Mode::Normal => self.on_normal_key(key),
             Mode::Insert => self.on_insert_key(key),
             Mode::Command => self.on_command_key(key),
@@ -818,6 +826,55 @@ impl App {
             KeyCode::Char('k') | KeyCode::Up => p.scroll = p.scroll.saturating_sub(1),
             KeyCode::Char('g') => p.scroll = 0,
             KeyCode::Char('G') => p.scroll = max,
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn on_tags_key(&mut self, key: KeyEvent) -> Vec<Command> {
+        let n = self.data.tags.len();
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
+            KeyCode::Char('j') | KeyCode::Down if n > 0 => {
+                self.tag_sel = (self.tag_sel + 1).min(n - 1)
+            }
+            KeyCode::Char('k') | KeyCode::Up => self.tag_sel = self.tag_sel.saturating_sub(1),
+            KeyCode::Char(' ') | KeyCode::Char('x') => {
+                if let Some(t) = self.data.tags.get(self.tag_sel) {
+                    match self.tag_marks.iter().position(|m| m == &t.name) {
+                        Some(i) => {
+                            self.tag_marks.remove(i);
+                        }
+                        None => self.tag_marks.push(t.name.clone()),
+                    }
+                }
+            }
+            KeyCode::Enter => {
+                self.mode = Mode::Normal;
+                let Some(t) = self.selected_ticket() else {
+                    return vec![];
+                };
+                let add: Vec<String> = self
+                    .tag_marks
+                    .iter()
+                    .filter(|m| !t.tags.contains(m))
+                    .cloned()
+                    .collect();
+                let remove: Vec<String> = t
+                    .tags
+                    .iter()
+                    .filter(|m| !self.tag_marks.contains(m))
+                    .cloned()
+                    .collect();
+                if add.is_empty() && remove.is_empty() {
+                    return vec![];
+                }
+                return vec![Command::SetTicketTags {
+                    ticket_id: t.id.clone(),
+                    add,
+                    remove,
+                }];
+            }
             _ => {}
         }
         vec![]
@@ -1156,6 +1213,18 @@ impl App {
             Action::TicketClose => return self.ticket_status(TicketStatus::Closed),
             Action::TicketSnooze => return self.ticket_status(TicketStatus::Snoozed),
             Action::TicketReopen => return self.ticket_status(TicketStatus::Open),
+            Action::TicketTags => {
+                if self.tab == Tab::Desk
+                    && let Some(t) = self.selected_ticket()
+                {
+                    if self.data.tags.is_empty() {
+                        return self.say("this workspace has no tags".into());
+                    }
+                    self.tag_marks = t.tags.clone();
+                    self.tag_sel = 0;
+                    self.mode = Mode::Tags;
+                }
+            }
             Action::TicketAssignMe => {
                 if self.tab == Tab::Desk
                     && let Some(t) = self.selected_ticket()
@@ -2204,6 +2273,27 @@ mod tests {
         let cmds = typed(&mut a, "y");
         assert!(
             matches!(&cmds[..], [Command::DeskReply { recipients: Some(r), .. }] if r.cc == vec!["boss@acme.io".to_owned()])
+        );
+    }
+
+    #[test]
+    fn tag_picker_sends_the_difference() {
+        let mut a = app();
+        typed(&mut a, "3");
+        let t = a.selected_ticket().unwrap().clone();
+        assert_eq!(t.tags, vec!["billing".to_owned()]);
+        typed(&mut a, "t");
+        assert_eq!(a.mode, Mode::Tags);
+        // Untick billing (first in the catalog), tick vip (third).
+        typed(&mut a, " jj ");
+        let cmds = a.on_key(code(KeyCode::Enter));
+        assert_eq!(
+            cmds,
+            vec![Command::SetTicketTags {
+                ticket_id: t.id,
+                add: vec!["vip".into()],
+                remove: vec!["billing".into()]
+            }]
         );
     }
 
