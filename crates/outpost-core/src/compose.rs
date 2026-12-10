@@ -72,10 +72,15 @@ fn split_addrs(v: &str) -> Vec<String> {
 /// Parses an edited reply. Without a `---` line the whole text is the body
 /// and the recipients stay as they were.
 pub fn parse_reply(text: &str, defaults: &Recipients) -> Result<(Recipients, String), String> {
+    // The separator may be the last line when the body was left empty.
     let Some((head, body)) = text
         .split_once("\n---\n")
+        .or_else(|| text.strip_suffix("\n---").map(|h| (h, "")))
         .or_else(|| text.strip_prefix("---\n").map(|b| ("", b)))
     else {
+        if defaults.to.is_empty() {
+            return Err("needs at least one To address".into());
+        }
         return Ok((defaults.clone(), text.trim().to_owned()));
     };
     let mut r = Recipients::default();
@@ -153,6 +158,21 @@ mod tests {
                 &["Jan@acme.io", "accounts@acme.io"],
             )],
         }
+    }
+
+    #[test]
+    fn empty_body_keeps_the_header_out_of_the_body() {
+        let r = Recipients {
+            to: vec!["a@b.io".into()],
+            ..Default::default()
+        };
+        let text = header_template(&r, "").trim_end_matches('\n').to_owned();
+        assert_eq!(parse_reply(&text, &r).unwrap(), (r.clone(), String::new()));
+        let empty = header_template(&Recipients::default(), "")
+            .trim_end_matches('\n')
+            .to_owned();
+        assert!(parse_reply(&empty, &Recipients::default()).is_err());
+        assert!(parse_reply("just text", &Recipients::default()).is_err());
     }
 
     #[test]

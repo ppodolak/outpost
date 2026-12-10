@@ -96,6 +96,9 @@ pub struct Profile {
     /// `handoff` (Inbox's browser hand-off at `<api_url>/native/login`).
     #[serde(default)]
     pub login: LoginMethod,
+    /// argv whose stdout is an Inbox API key (`cdk_live_…`), used only for
+    /// forwarding and new email (ADR-0019). `OUTPOST_API_KEY` wins.
+    pub api_key_command: Option<Vec<String>>,
     /// Only here to refuse it with a useful message.
     #[serde(default)]
     client_secret: Option<toml::Value>,
@@ -129,6 +132,7 @@ fn builtin(name: &str) -> Option<Profile> {
             // The inbox-mobile provider encrypts its tokens (JWE), which Inbox cannot verify;
             // the hand-off returns Inbox's own web session tokens instead (ADR-0018).
             login: LoginMethod::Handoff,
+            api_key_command: None,
             client_secret: None,
         }),
         _ => None,

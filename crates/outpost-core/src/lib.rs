@@ -13,6 +13,7 @@ pub mod live;
 pub mod model;
 pub mod ops;
 pub mod paths;
+pub mod public_api;
 pub mod schema;
 pub mod socket;
 

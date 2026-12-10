@@ -13,6 +13,8 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 toml = "0.9"
+# Official SDK for Inbox's public /v1 API: forward and new email (ADR-0019).
+elasticemail-inbox = { package = "ElasticEmailInbox", version = "1", default-features = false, features = ["rustls"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "http2", "multipart"] }
 sha2 = "0.10"
 base64 = "0.22"

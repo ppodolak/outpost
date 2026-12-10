@@ -101,8 +101,19 @@ fn quiet_at(minute: u32, (start, end): (u32, u32)) -> bool {
 pub struct DeskCompose {
     pub ticket_id: Id,
     pub note: bool,
+    /// Forwarding this email instead of replying.
+    pub forward: Option<Id>,
     /// Recipients the header block started with.
     pub defaults: Recipients,
+}
+
+impl DeskCompose {
+    fn draft_key(&self) -> String {
+        match &self.forward {
+            Some(_) => format!("desk/{}/forward", self.ticket_id),
+            None => format!("desk/{}/{}", self.ticket_id, self.note),
+        }
+    }
 }
 
 /// Written, parsed, waiting for y/e/n.
@@ -549,12 +560,20 @@ impl App {
             Mode::Confirm => {
                 self.mode = Mode::Normal;
                 if let Some(p) = self.desk_pending.take() {
-                    let key_name = format!("desk/{}/{}", p.compose.ticket_id, p.compose.note);
+                    let key_name = p.compose.draft_key();
                     return match key.code {
                         KeyCode::Char('y') => {
                             self.drafts.insert(key_name.clone(), String::new());
                             self.dirty_drafts.push(key_name);
                             // Explicit recipients only when the user changed them.
+                            if let Some(message_id) = p.compose.forward {
+                                return vec![Command::DeskForward {
+                                    ticket_id: p.compose.ticket_id,
+                                    message_id,
+                                    comment: p.body,
+                                    recipients: p.recipients,
+                                }];
+                            }
                             let changed = p.recipients != p.compose.defaults;
                             vec![Command::DeskReply {
                                 ticket_id: p.compose.ticket_id,
@@ -1258,7 +1277,8 @@ impl App {
             Action::ReplyInThread if self.tab == Tab::Desk => return self.desk_write(false, false),
             Action::DeskReplyAll if self.tab == Tab::Desk => return self.desk_write(false, true),
             Action::DeskNote if self.tab == Tab::Desk => return self.desk_write(true, false),
-            Action::DeskNote | Action::DeskReplyAll => {}
+            Action::DeskForward if self.tab == Tab::Desk => return self.desk_forward(),
+            Action::DeskNote | Action::DeskReplyAll | Action::DeskForward => {}
             Action::ReplyInThread => {
                 if self.tab == Tab::Chat
                     && let Some(m) = self.selected_message()
@@ -1668,9 +1688,15 @@ impl App {
         };
         // The editor works on the composer buffer; park the chat draft first.
         self.sync_composer();
+        let compose = DeskCompose {
+            ticket_id: t.id.clone(),
+            note,
+            forward: None,
+            defaults: defaults.clone(),
+        };
         let draft = self
             .drafts
-            .get(&format!("desk/{}/{note}", t.id))
+            .get(&compose.draft_key())
             .filter(|d| !d.trim().is_empty())
             .cloned();
         self.composer = match (draft, note) {
@@ -1678,11 +1704,39 @@ impl App {
             (None, true) => String::new(),
             (None, false) => outpost_core::compose::header_template(&defaults, ""),
         };
-        self.desk_compose = Some(DeskCompose {
-            ticket_id: t.id,
-            note,
-            defaults,
-        });
+        self.desk_compose = Some(compose);
+        self.editor_request = true;
+        vec![]
+    }
+
+    /// `F`: forward the conversation's last email; the editor body is the comment.
+    fn desk_forward(&mut self) -> Vec<Command> {
+        let Some(t) = self.selected_ticket().cloned() else {
+            return vec![];
+        };
+        let Some(m) = t
+            .messages
+            .iter()
+            .rev()
+            .find(|m| !m.note && !m.id.is_empty())
+        else {
+            return self
+                .say("open the conversation first (Enter), then F forwards its last email".into());
+        };
+        self.sync_composer();
+        let compose = DeskCompose {
+            ticket_id: t.id.clone(),
+            note: false,
+            forward: Some(m.id.clone()),
+            defaults: Recipients::default(),
+        };
+        self.composer = self
+            .drafts
+            .get(&compose.draft_key())
+            .filter(|d| !d.trim().is_empty())
+            .cloned()
+            .unwrap_or_else(|| outpost_core::compose::header_template(&compose.defaults, ""));
+        self.desk_compose = Some(compose);
         self.editor_request = true;
         vec![]
     }
@@ -2466,6 +2520,31 @@ mod tests {
             a.flash
                 .as_ref()
                 .is_some_and(|(m, _)| m.contains(":smile:") && m.contains(":sparkles:"))
+        );
+    }
+
+    #[test]
+    fn desk_forward_sends_the_last_email_to_the_written_recipients() {
+        let mut a = app();
+        typed(&mut a, "3");
+        let ticket = a.selected_ticket().unwrap().id.clone();
+        if let Some(t) = a.data.tickets.iter_mut().find(|t| t.id == ticket) {
+            t.messages.last_mut().unwrap().id = "m-last".into();
+        }
+        typed(&mut a, "F");
+        assert!(a.editor_request);
+        a.editor_request = false;
+        // No recipient: the editor reopens with the error.
+        a.set_composer_from_editor(a.composer.clone());
+        assert!(a.composer.starts_with("# error:"), "{}", a.composer);
+        a.editor_request = false;
+        a.set_composer_from_editor("To: boss@acme.io\n---\nFYI\n".into());
+        assert_eq!(a.mode, Mode::Confirm);
+        let cmds = typed(&mut a, "y");
+        assert!(
+            matches!(&cmds[..], [Command::DeskForward { ticket_id, message_id, comment, recipients }]
+                if *ticket_id == ticket && message_id == "m-last" && comment == "FYI" && recipients.to == ["boss@acme.io"]),
+            "{cmds:?}"
         );
     }
 

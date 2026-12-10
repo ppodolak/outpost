@@ -259,6 +259,13 @@ pub enum Command {
         /// `None`: the server addresses the reply from the conversation.
         recipients: Option<crate::compose::Recipients>,
     },
+    /// Help desk: forward one email of the conversation (public /v1 API, ADR-0019).
+    DeskForward {
+        ticket_id: Id,
+        message_id: Id,
+        comment: String,
+        recipients: crate::compose::Recipients,
+    },
     /// Help desk tags, by name; applied to the ticket's latest message.
     SetTicketTags {
         ticket_id: Id,

@@ -109,6 +109,37 @@ pub enum DeskCmd {
         #[arg(allow_hyphen_values = true, required = true)]
         changes: Vec<String>,
     },
+    /// Forward a help desk email (needs an Inbox API key, see `api_key_command`).
+    /// The message id is shown by `desk read --json`.
+    Forward {
+        message_id: String,
+        /// Recipient; repeatable.
+        #[arg(long, required = true)]
+        to: Vec<String>,
+        #[arg(long)]
+        cc: Vec<String>,
+        #[arg(long)]
+        bcc: Vec<String>,
+        /// A note above the forwarded email.
+        #[arg(long)]
+        comment: Option<String>,
+    },
+    /// Send a new email from one of your inboxes (needs an Inbox API key).
+    /// Without TEXT the body is read from stdin.
+    Send {
+        /// The inbox's address (or id), e.g. support@yourcompany.com.
+        #[arg(long)]
+        from: String,
+        #[arg(long, required = true)]
+        to: Vec<String>,
+        #[arg(long)]
+        cc: Vec<String>,
+        #[arg(long)]
+        bcc: Vec<String>,
+        #[arg(long)]
+        subject: String,
+        text: Option<String>,
+    },
     /// Change status or assignee.
     Set {
         id: String,
@@ -785,6 +816,41 @@ fn waited(since: i64) -> String {
 }
 
 pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -> Result<()> {
+    // Forward and new email go through the public /v1 API (ADR-0019), not the session.
+    if let DeskCmd::Forward { .. } | DeskCmd::Send { .. } = cmd {
+        if demo {
+            return Err(Error::Config("forward and send are not in the demo".into()));
+        }
+        let resolved = outpost_core::config::load()?.resolve(profile)?;
+        use outpost_core::public_api::{self, To};
+        let conversation = match cmd {
+            DeskCmd::Forward {
+                message_id,
+                to,
+                cc,
+                bcc,
+                comment,
+            } => public_api::forward(&resolved, &message_id, &To { to, cc, bcc }, comment).await?,
+            DeskCmd::Send {
+                from,
+                to,
+                cc,
+                bcc,
+                subject,
+                text,
+            } => {
+                let text = body(text)?;
+                public_api::send(&resolved, &from, &To { to, cc, bcc }, &subject, &text).await?
+            }
+            _ => unreachable!(),
+        };
+        if json {
+            println!("{}", serde_json::json!({ "conversation_id": conversation }));
+        } else {
+            println!("sent; conversation {conversation}");
+        }
+        return Ok(());
+    }
     let mut src = Source::open(demo, profile).await?;
     let find = |snap: &Snapshot, id: &str| -> Result<Ticket> {
         snap.tickets
@@ -971,6 +1037,7 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
                 _ => eprintln!("updated {id}"),
             }
         }
+        DeskCmd::Forward { .. } | DeskCmd::Send { .. } => unreachable!("handled above"),
         DeskCmd::Set { id, status, assign } => {
             find(src.snap(), &id)?;
             if status.is_none() && assign.is_none() {
@@ -1159,6 +1226,7 @@ mod tests {
                 Command::SetTicketStatus { .. } | Command::AssignTicket { .. } => Some("desk set"),
                 Command::SetTicketTags { .. } => Some("desk tag"),
                 Command::DeskReply { .. } => Some("desk reply / desk note"),
+                Command::DeskForward { .. } => Some("desk forward"),
                 Command::SetPresence(_) => Some("status set"),
                 Command::Search { .. } => Some("search"),
                 Command::LoadChannel { .. } => Some("chat read"),

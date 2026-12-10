@@ -77,6 +77,8 @@ outpost desk read <id>
 outpost desk reply <id> "text"            # or pipe the body; --attach file
 outpost desk reply <id> --all --cc boss@acme.io "text"
 outpost desk note <id> "internal text"
+outpost desk forward <message-id> --to boss@acme.io --comment "FYI"   # needs an API key
+outpost desk send --from support@acme.io --to jan@x.io --subject "Hi" "text"
 outpost desk tag <id> +billing -vip
 outpost desk set <id> --status closed --assign me
 outpost search "rollback" [--desk]
@@ -103,6 +105,10 @@ environments are profiles in config.toml; a profile needs `api_url`,
 client is public, so no secret is needed (ADR-0017); for a confidential client
 use `outpost login --secret`, `OUTPOST_CLIENT_SECRET` or
 `client_secret_command`, never the config file.
+
+Forwarding and new email use Inbox's public API, which takes an organization
+API key (Settings → API keys): set `OUTPOST_API_KEY`, or `api_key_command =
+["security", "find-generic-password", "-s", "inbox-api-key", "-w"]` in the profile.
 
 ## Configuration
 

@@ -727,6 +727,21 @@ impl Live {
                 mutation_ok(&data, "createMessage")?;
                 self.refresh_ticket(&ticket_id).await
             }
+            Command::DeskForward {
+                ticket_id,
+                message_id,
+                comment,
+                recipients: r,
+            } => {
+                let to = crate::public_api::To {
+                    to: r.to,
+                    cc: r.cc,
+                    bcc: r.bcc,
+                };
+                let comment = (!comment.is_empty()).then_some(comment);
+                crate::public_api::forward(self.api.resolved(), &message_id, &to, comment).await?;
+                self.refresh_ticket(&ticket_id).await
+            }
             Command::React {
                 channel_id,
                 message_id,
