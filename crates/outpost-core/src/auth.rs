@@ -177,7 +177,11 @@ pub async fn open_browser(url: &str) -> bool {
         }
         .to_owned()
     });
-    let child = tokio::process::Command::new(opener)
+    // `$BROWSER` may carry arguments, e.g. "open -a Safari" (split on spaces, no shell).
+    let mut argv = opener.split_whitespace();
+    let program = argv.next().unwrap_or("open").to_owned();
+    let child = tokio::process::Command::new(program)
+        .args(argv)
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
