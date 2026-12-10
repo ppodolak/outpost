@@ -132,6 +132,7 @@ pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
         thread_root: opt(&m["threadId"]).filter(|t| t != &s(&m["_id"])),
         edited: m["status"] == "Edited",
         pinned: m["isPinned"] == true,
+        reminder: None,
         mentions_me: false,
     }
 }
@@ -275,6 +276,25 @@ pub enum Decoded {
         message_id: Id,
         pinned: bool,
     },
+    /// Your reminder was set, moved, became due (`fired`) or went away (`None`).
+    Reminder {
+        channel_id: Id,
+        message_id: Id,
+        reminder: Option<Reminder>,
+        /// The notification text Inbox sends when it fires.
+        fired: Option<String>,
+    },
+}
+
+/// `MessageReminder` (GraphQL or socket) → model.
+fn reminder(r: &Value) -> Reminder {
+    Reminder {
+        id: s(&r["_id"]),
+        at: ts(&r["remindAt"]),
+        due: r["state"]
+            .as_str()
+            .is_some_and(|x| x.eq_ignore_ascii_case("due")),
+    }
 }
 
 fn presence(status: &str) -> Presence {
@@ -337,6 +357,7 @@ pub fn decode(
                         thread_root: None,
                         edited: action == "MessageEdited",
                         pinned: false,
+                        reminder: None,
                         mentions_me: mentions_me && action == "CreateMessage",
                     };
                     if m.id.is_empty() {
@@ -403,6 +424,25 @@ pub fn decode(
                 channel_id: s(&p["conversationId"]),
                 message_id: s(&p["messageId"]),
                 pinned: p["isPinned"] == true,
+            }]
+        }
+        "MessageReminderUpdated" => {
+            let p = arg(0);
+            let r = &p["reminder"];
+            if p["action"] == "remove" {
+                return vec![Decoded::Reminder {
+                    channel_id: s(&p["conversationId"]),
+                    message_id: s(&p["messageId"]),
+                    reminder: None,
+                    fired: None,
+                }];
+            }
+            vec![Decoded::Reminder {
+                channel_id: s(&r["conversationId"]),
+                message_id: s(&r["messageId"]),
+                reminder: Some(reminder(r)),
+                fired: (p["fired"] == true)
+                    .then(|| opt(&p["notification"]["body"]).unwrap_or_else(|| "Reminder".into())),
             }]
         }
         _ => vec![],
@@ -668,6 +708,21 @@ impl Live {
                     .map(|m| message(m, &channel_id, &self.me))
                     .collect();
                 messages.sort_by_key(|m| m.at);
+                // Your reminders in this conversation; a failure here only hides the marks.
+                if let Ok(d) = self
+                    .api
+                    .run::<ops::MessageReminders>(ops::message_reminders::Variables {
+                        conversation_id: channel_id.clone(),
+                    })
+                    .await
+                {
+                    for r in d["messageReminders"].as_array().into_iter().flatten() {
+                        let id = s(&r["messageId"]);
+                        if let Some(m) = messages.iter_mut().find(|m| m.id == id) {
+                            m.reminder = Some(reminder(r));
+                        }
+                    }
+                }
                 self.state
                     .messages
                     .insert(channel_id.clone(), messages.clone());
@@ -936,6 +991,61 @@ impl Live {
                 m.pinned = pinned;
                 Ok(vec![Event::MessageUpdated(m.clone())])
             }
+            Command::Remind {
+                channel_id,
+                message_id,
+                at,
+            } => {
+                let current = self
+                    .find(&channel_id, &message_id)
+                    .and_then(|m| m.reminder.clone());
+                let new = match (at, current) {
+                    (Some(at), _) => {
+                        let remind_at = jiff::Timestamp::from_second(at)
+                            .map_err(|e| Error::Config(e.to_string()))?
+                            .to_string();
+                        let d = self
+                            .api
+                            .run::<ops::SetMessageReminder>(ops::set_message_reminder::Variables {
+                                message_id: message_id.clone(),
+                                remind_at,
+                            })
+                            .await?;
+                        mutation_ok(&d, "setMessageReminder")?;
+                        Some(reminder(&d["setMessageReminder"]))
+                    }
+                    (None, Some(r)) => {
+                        // A due reminder is done; a scheduled one is cancelled.
+                        let field = if r.due {
+                            let d = self
+                                .api
+                                .run::<ops::CompleteMessageReminder>(
+                                    ops::complete_message_reminder::Variables { reminder_id: r.id },
+                                )
+                                .await?;
+                            mutation_ok(&d, "completeMessageReminder")?;
+                            "completeMessageReminder"
+                        } else {
+                            let d = self
+                                .api
+                                .run::<ops::RemoveMessageReminder>(
+                                    ops::remove_message_reminder::Variables { reminder_id: r.id },
+                                )
+                                .await?;
+                            mutation_ok(&d, "removeMessageReminder")?;
+                            "removeMessageReminder"
+                        };
+                        tracing::debug!("{field} {message_id}");
+                        None
+                    }
+                    (None, None) => None,
+                };
+                let Some(m) = self.find_mut(&channel_id, &message_id) else {
+                    return Ok(vec![]);
+                };
+                m.reminder = new;
+                Ok(vec![Event::MessageUpdated(m.clone())])
+            }
             Command::Typing {
                 channel_id,
                 thread_root,
@@ -1179,6 +1289,32 @@ impl Live {
                 };
                 m.pinned = pinned;
                 Ok(vec![Event::MessageUpdated(m.clone())])
+            }
+            Decoded::Reminder {
+                channel_id,
+                message_id,
+                reminder,
+                fired,
+            } => {
+                let mut out = vec![];
+                if let Some(m) = self.find_mut(&channel_id, &message_id) {
+                    m.reminder = reminder;
+                    out.push(Event::MessageUpdated(m.clone()));
+                }
+                if let Some(summary) = fired {
+                    out.push(Event::ActivityAdded(Activity {
+                        kind: ActivityKind::Reminder,
+                        at: jiff::Timestamp::now().as_second(),
+                        actor: "Reminder".into(),
+                        summary,
+                        target: Target::Message {
+                            channel_id,
+                            message_id,
+                        },
+                        read: false,
+                    }));
+                }
+                Ok(out)
             }
             Decoded::RefreshChannels => {
                 let channels = self.channels(&self.state.users, &HashMap::new()).await?;
@@ -1466,6 +1602,36 @@ mod tests {
         assert!(
             matches!(&created[..], [Decoded::Event(Event::MessageCreated(m))] if m.id == "m9" && m.author_id == "u1" && m.text == "yo")
         );
+
+        let fired = decode(
+            "MessageReminderUpdated",
+            &[json!({"action": "upsert", "fired": true,
+                "reminder": {"_id": "r1", "conversationId": "c1", "messageId": "m1", "remindAt": "2026-12-10T10:00:00.000Z", "state": "due"},
+                "notification": {"title": "Reminder", "body": "Check the deploy"}})],
+            "me",
+            none,
+        );
+        assert!(
+            matches!(&fired[..], [Decoded::Reminder { message_id, reminder: Some(r), fired: Some(b), .. }]
+                if message_id == "m1" && r.due && r.id == "r1" && b == "Check the deploy"),
+            "{fired:?}"
+        );
+        let gone = decode(
+            "MessageReminderUpdated",
+            &[
+                json!({"action": "remove", "reminderId": "r1", "conversationId": "c1", "messageId": "m1"}),
+            ],
+            "me",
+            none,
+        );
+        assert!(matches!(
+            &gone[..],
+            [Decoded::Reminder {
+                reminder: None,
+                fired: None,
+                ..
+            }]
+        ));
 
         // Mentions come as ids: you, or @all.
         for (ids, want) in [

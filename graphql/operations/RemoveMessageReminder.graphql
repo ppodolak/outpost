@@ -1,0 +1,7 @@
+mutation RemoveMessageReminder($reminderId: ID!) {
+  removeMessageReminder(reminderId: $reminderId) {
+    __typename
+    ... on DeleteMessageReminder { success reminderId }
+    ... on Error { errorCode errorMessage }
+  }
+}

@@ -296,3 +296,40 @@ mod tests {
         assert_eq!(v["operationName"], "CreateMessage");
     }
 }
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/SetMessageReminder.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct SetMessageReminder;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/RemoveMessageReminder.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct RemoveMessageReminder;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/CompleteMessageReminder.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct CompleteMessageReminder;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/MessageReminders.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone",
+    skip_serializing_none
+)]
+pub struct MessageReminders;

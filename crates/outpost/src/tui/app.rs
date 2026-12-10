@@ -1188,6 +1188,7 @@ impl App {
             }
             (Some("pins"), _) => return self.apply(Action::ShowPins),
             (Some("dnd"), arg) => return self.dnd(arg),
+            (Some("remind"), arg) => return self.remind(arg),
             (Some("ai"), Some(_)) => {
                 let question = line
                     .split_once(char::is_whitespace)
@@ -1234,6 +1235,38 @@ impl App {
 
     /// `:dnd` (1 h), `:dnd 30m`, `:dnd 2h`, `:dnd off`: silences notifications
     /// and shows you as "do not disturb" to others.
+    /// `:remind 30m|2h|1d|tomorrow|14:30|done` on the selected message.
+    fn remind(&mut self, arg: Option<&str>) -> Vec<Command> {
+        let Some(m) = self.selected_message().cloned() else {
+            return self.say("select a message first (Chat)".into());
+        };
+        let now = now_secs();
+        let at = match arg {
+            Some("done" | "off" | "clear") => {
+                if m.reminder.is_none() {
+                    return self.say("no reminder on this message".into());
+                }
+                None
+            }
+            Some(when) => match outpost_core::model::parse_when(when, now) {
+                // Inbox needs at least 5 minutes of lead time.
+                Some(at) if at - now < 5 * 60 => {
+                    return self.say("a reminder needs at least 5 minutes".into());
+                }
+                Some(at) => Some(at),
+                None => return self.say(format!("`{when}`: use 30m, 2h, 1d, tomorrow or 14:30")),
+            },
+            None => {
+                return self.say("usage: :remind 30m | 2h | 1d | tomorrow | 14:30 | done".into());
+            }
+        };
+        vec![Command::Remind {
+            channel_id: m.channel_id,
+            message_id: m.id,
+            at,
+        }]
+    }
+
     fn dnd(&mut self, arg: Option<&str>) -> Vec<Command> {
         if arg == Some("off") {
             self.dnd_until = None;
@@ -1356,8 +1389,16 @@ impl App {
             }
             Action::Help => self.mode = Mode::Help,
             Action::Suspend => self.suspend = true,
-            Action::EditMessage | Action::DeleteMessage | Action::TogglePin
+            Action::EditMessage
+            | Action::DeleteMessage
+            | Action::TogglePin
+            | Action::RemindMessage
                 if self.tab != Tab::Chat || self.focus == Focus::Sidebar => {}
+            Action::RemindMessage => {
+                self.cmdline = "remind ".into();
+                self.mode = Mode::Command;
+                return self.say("remind in 30m, 2h, 1d, tomorrow, at 14:30, or `done`".into());
+            }
             Action::EditMessage => {
                 if let Some(m) = self.selected_message().cloned() {
                     return self.start_edit(m);
@@ -2069,7 +2110,26 @@ impl App {
                     .ticket_sel
                     .min(self.visible_tickets().len().saturating_sub(1));
             }
-            Event::ActivityAdded(a) => self.data.activity.insert(0, a),
+            Event::ActivityAdded(a) => {
+                if a.kind == ActivityKind::Reminder {
+                    let place = match &a.target {
+                        Target::Message { channel_id, .. } => self
+                            .data
+                            .channels
+                            .iter()
+                            .find(|c| &c.id == channel_id)
+                            .map(|c| match c.kind {
+                                ChannelKind::Channel => format!("#{}", c.name),
+                                ChannelKind::Direct => c.name.clone(),
+                            })
+                            .unwrap_or_default(),
+                        _ => String::new(),
+                    };
+                    let key = format!("reminder-{}", a.at);
+                    self.notify_about(&key, "⏰ Reminder".into(), &place, &a.summary.clone(), None);
+                }
+                self.data.activity.insert(0, a)
+            }
         }
     }
 
@@ -2671,6 +2731,43 @@ mod tests {
         assert_eq!(dropped_files(&format!("see {ad}")), None);
         assert_eq!(dropped_files("hello world"), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn remind_sets_and_clears_on_the_selected_message() {
+        let mut a = app();
+        typed(&mut a, "2");
+        typed(&mut a, "l");
+        let m = a.selected_message().unwrap().clone();
+        typed(&mut a, "m");
+        assert_eq!((a.mode, a.cmdline.as_str()), (Mode::Command, "remind "));
+        a.mode = Mode::Normal;
+        let cmds = a.run_command("remind 2h");
+        assert!(
+            matches!(&cmds[..], [Command::Remind { message_id, at: Some(at), .. }] if *message_id == m.id && *at > now_secs()),
+            "{cmds:?}"
+        );
+        assert!(a.run_command("remind 1m").is_empty());
+        assert!(a.run_command("remind someday").is_empty());
+        // Nothing to clear yet.
+        assert!(a.run_command("remind done").is_empty());
+        // A due reminder notifies.
+        a.on_event(Event::ActivityAdded(Activity {
+            kind: ActivityKind::Reminder,
+            at: 5,
+            actor: "Reminder".into(),
+            summary: "Check the deploy".into(),
+            target: Target::Message {
+                channel_id: m.channel_id.clone(),
+                message_id: m.id.clone(),
+            },
+            read: false,
+        }));
+        let n = a.notices.last().unwrap();
+        assert_eq!(
+            (n.title.as_str(), n.body.as_str()),
+            ("⏰ Reminder", "Check the deploy")
+        );
     }
 
     #[test]

@@ -30,6 +30,7 @@ pub const KINDS: &[&str] = &[
     "typing",
     "presence",
     "channels.updated",
+    "reminder",
     "_resync",
 ];
 
@@ -87,6 +88,7 @@ pub fn kinds(e: &Event, snap: &Snapshot) -> Vec<&'static str> {
         Event::ChannelsUpdated(_) => vec!["channels.updated"],
         Event::Resynced(_) => vec!["_resync"],
         // History pages and search answers are replies to the UI, not events.
+        Event::ActivityAdded(a) if a.kind == ActivityKind::Reminder => vec!["reminder"],
         Event::MessagesLoaded { .. } | Event::SearchResults { .. } | Event::ActivityAdded(_) => {
             vec![]
         }
@@ -115,6 +117,7 @@ pub fn envelope(e: &Event, kinds: &[&str]) -> Option<Value> {
             json!({ "user_id": user_id, "presence": presence })
         }
         Event::ChannelsUpdated(c) => json!({ "channels": crate::cli::to_json(c) }),
+        Event::ActivityAdded(a) => json!({ "activity": crate::cli::to_json(a) }),
         Event::Resynced(_) => {
             json!({ "note": "reconnected; events while away may be missing, re-read what you need" })
         }

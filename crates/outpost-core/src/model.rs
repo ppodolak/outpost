@@ -78,9 +78,65 @@ pub struct Message {
     pub edited: bool,
     #[serde(default)]
     pub pinned: bool,
+    /// Your reminder on this message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reminder: Option<Reminder>,
     /// The author @mentioned you (or @all). Known from live events only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mentions_me: bool,
+}
+
+/// "Remind me about this message" (yours only; Inbox keeps it per user).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reminder {
+    pub id: Id,
+    pub at: i64,
+    /// The time has come and it is not done yet.
+    pub due: bool,
+}
+
+/// When a reminder should fire: `30m`, `2h`, `1d`, `tomorrow` (9:00),
+/// `HH:MM` (today, or tomorrow if that has passed). Unix seconds.
+pub fn parse_when(input: &str, now: i64) -> Option<i64> {
+    let input = input.trim().to_lowercase();
+    if let Some(n) = input
+        .get(..input.len().saturating_sub(1))
+        .and_then(|n| n.parse::<i64>().ok())
+    {
+        let unit = match input.chars().last()? {
+            'm' => 60,
+            'h' => 3600,
+            'd' => 86_400,
+            _ => return None,
+        };
+        return (n > 0).then_some(now + n * unit);
+    }
+    let tz = jiff::tz::TimeZone::system();
+    let local = jiff::Timestamp::from_second(now)
+        .ok()?
+        .to_zoned_datetime(tz.clone());
+    let (day, h, m) = if input == "tomorrow" {
+        (local.date().tomorrow().ok()?, 9, 0)
+    } else {
+        let (h, m) = input.split_once(':')?;
+        let (h, m): (i8, i8) = (h.parse().ok()?, m.parse().ok()?);
+        if !(0..24).contains(&h) || !(0..60).contains(&m) {
+            return None;
+        }
+        let today = local.date();
+        let at = today.at(h, m, 0, 0).to_zoned_datetime(tz.clone()).ok()?;
+        if at.timestamp().as_second() > now {
+            return Some(at.timestamp().as_second());
+        }
+        (today.tomorrow().ok()?, h, m)
+    };
+    Some(
+        day.at(h, m, 0, 0)
+            .to_zoned_datetime(tz)
+            .ok()?
+            .timestamp()
+            .as_second(),
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +195,8 @@ pub enum ActivityKind {
     Direct,
     ThreadReply,
     Assigned,
+    /// A reminder you set on a message is due.
+    Reminder,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -245,6 +303,12 @@ pub enum Command {
         channel_id: Id,
         message_id: Id,
     },
+    /// Set (`at`) or clear (`None`) your reminder on a message.
+    Remind {
+        channel_id: Id,
+        message_id: Id,
+        at: Option<i64>,
+    },
     Pin {
         channel_id: Id,
         message_id: Id,
@@ -311,5 +375,26 @@ pub fn mime_for(name: &str) -> &'static str {
         "txt" | "log" | "rs" | "ts" | "js" | "py" | "go" | "toml" | "yaml" | "yml" | "sh"
         | "sql" | "html" | "css" => "text/plain",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_when;
+
+    #[test]
+    fn reminder_times() {
+        let now = 1_000_000;
+        assert_eq!(parse_when("30m", now), Some(now + 1800));
+        assert_eq!(parse_when("2H", now), Some(now + 7200));
+        assert_eq!(parse_when("1d", now), Some(now + 86_400));
+        assert_eq!(parse_when("0m", now), None);
+        assert_eq!(parse_when("soon", now), None);
+        // Clock times and tomorrow land in the future, within two days.
+        for w in ["tomorrow", "09:00", "23:59", "00:00"] {
+            let at = parse_when(w, now).unwrap();
+            assert!(at > now && at <= now + 2 * 86_400, "{w}");
+        }
+        assert_eq!(parse_when("25:00", now), None);
     }
 }

@@ -44,6 +44,7 @@ fn msg(id: &str, channel: &str, author: &str, at: i64, text: &str) -> Message {
         thread_root: None,
         edited: false,
         pinned: false,
+        reminder: None,
         mentions_me: false,
     }
 }
@@ -566,6 +567,20 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
             message_id,
             pinned,
         } => with_message(state, &channel_id, &message_id, |m| m.pinned = pinned),
+        Command::Remind {
+            channel_id,
+            message_id,
+            at,
+        } => {
+            let rid = id();
+            with_message(state, &channel_id, &message_id, |m| {
+                m.reminder = at.map(|at| Reminder {
+                    id: rid,
+                    at,
+                    due: false,
+                })
+            })
+        }
         Command::Delete {
             channel_id,
             message_id,

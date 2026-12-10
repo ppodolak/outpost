@@ -1,0 +1,3 @@
+query MessageReminders($conversationId: ID!) {
+  messageReminders(conversationId: $conversationId) { _id messageId remindAt state }
+}

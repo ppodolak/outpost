@@ -63,6 +63,12 @@ pub enum ChatCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// Remind me about a message: WHEN is 30m, 2h, 1d, tomorrow, 14:30, or `done`.
+    Remind {
+        target: String,
+        message_id: String,
+        when: String,
+    },
     /// Pin (or with --remove, unpin) a message.
     Pin {
         target: String,
@@ -521,6 +527,34 @@ pub async fn chat(cmd: ChatCmd, demo: bool, profile: Option<&str>, json: bool) -
             } else {
                 eprintln!("deleted {message_id}");
             }
+        }
+        ChatCmd::Remind {
+            target,
+            message_id,
+            when,
+        } => {
+            let channel = resolve_channel(src.snap(), &target)?.clone();
+            let m = src.message(&channel.id, &message_id).await?;
+            let at = match when.as_str() {
+                "done" | "off" | "clear" => None,
+                w => Some(outpost_core::model::parse_when(w, now()).ok_or_else(|| {
+                    Error::Config(format!("`{w}`: use 30m, 2h, 1d, tomorrow, 14:30 or done"))
+                })?),
+            };
+            let updated = last_message(
+                src.exec(Command::Remind {
+                    channel_id: channel.id,
+                    message_id,
+                    at,
+                })
+                .await?,
+            )
+            .unwrap_or(m);
+            let what = match &updated.reminder {
+                Some(r) => format!("reminder at {}", iso(r.at)),
+                None => "reminder cleared".into(),
+            };
+            report(json, &updated, &what);
         }
         ChatCmd::Pin {
             target,
@@ -1223,6 +1257,7 @@ mod tests {
                 Command::Edit { .. } => Some("chat edit"),
                 Command::Delete { .. } => Some("chat delete"),
                 Command::Pin { .. } => Some("chat pin"),
+                Command::Remind { .. } => Some("chat remind"),
                 Command::SetTicketStatus { .. } | Command::AssignTicket { .. } => Some("desk set"),
                 Command::SetTicketTags { .. } => Some("desk tag"),
                 Command::DeskReply { .. } => Some("desk reply / desk note"),

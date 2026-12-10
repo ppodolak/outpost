@@ -1,0 +1,7 @@
+mutation SetMessageReminder($messageId: ID!, $remindAt: String!) {
+  setMessageReminder(messageId: $messageId, remindAt: $remindAt) {
+    __typename
+    ... on MessageReminder { _id messageId remindAt state }
+    ... on Error { errorCode errorMessage }
+  }
+}

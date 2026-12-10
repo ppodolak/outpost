@@ -367,6 +367,7 @@ fn draw_activity(f: &mut Frame, app: &App, area: Rect) {
                 ActivityKind::Direct => ("✉", "message"),
                 ActivityKind::ThreadReply => ("↳", "thread"),
                 ActivityKind::Assigned => ("▣", "assigned"),
+                ActivityKind::Reminder => ("⏰", "reminder"),
             };
             let place = match &a.target {
                 Target::Message { channel_id, .. } => app
@@ -565,6 +566,11 @@ fn message_lines(
                 Span::styled(format!(" · {}", clock(m.at)), dim()),
                 Span::styled(if m.edited { " (edited)" } else { "" }, dim()),
                 Span::styled(if m.pinned { " · 📌" } else { "" }, fg(Color::Yellow)),
+                match &m.reminder {
+                    Some(r) if r.due => Span::styled(" · ⏰ due", fg(Color::Red)),
+                    Some(r) => Span::styled(format!(" · ⏰ {}", clock(r.at)), fg(Color::Yellow)),
+                    None => Span::raw(""),
+                },
             ]));
         }
         for mut line in markdown::render(&m.text, body_w, &me_tag) {

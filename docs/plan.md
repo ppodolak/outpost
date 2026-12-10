@@ -185,7 +185,8 @@ Additional suggestions not yet decided (candidates for later ADRs):
   feel needs a non-modal composer, not just a key table. `[keys]` covers rebinding.
 - **`outpost watch --api-key`** on public `/v1/events` for bots/CI without a
   person signing in.
-- **Message reminders / "remind me"** — Inbox has `messageReminder` schema.
+- **Message reminders / "remind me"** — **done (2026-12-10):** `m` or `:remind 30m|2h|1d|tomorrow|14:30|done`
+  on a message, `chat remind`, ⏰ marks, a notification and an Activity entry when due, `reminder` event for `watch`/hooks.
 - **Saved searches / custom sidebar sections** (pinned channels, filters).
 - **tmux/status-line integration:** done: `outpost unread --cache --format '…'` (the TUI
   writes unread state to the cache every 5 s).

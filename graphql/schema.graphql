@@ -147,6 +147,13 @@ type DeleteMessage {
 
 union DeleteMessageErrorUnion = Error | DeleteMessage
 
+type DeleteMessageReminder {
+  success: Boolean!
+  reminderId: ID!
+}
+
+union DeleteMessageReminderErrorUnion = Error | DeleteMessageReminder
+
 type EditConversation {
   _id: String
   success: Boolean
@@ -281,6 +288,20 @@ type MessageReactionsOwner {
   username: String
 }
 
+type MessageReminder {
+  _id: ID!
+  messageId: ID!
+  remindAt: String!
+  state: MessageReminderState!
+}
+
+union MessageReminderErrorUnion = Error | MessageReminder
+
+enum MessageReminderState {
+  Scheduled
+  Due
+}
+
 enum MessageStatus {
   Default
   Draft
@@ -338,6 +359,9 @@ type Mutation {
   assignUserToConversation(conversationId: String!, userId: String): AssignUserToConversationErrorUnion
   editConversationSubscription(conversationId: String!, lastSeenMsg: String!): EditConversationSubscriptionErrorUnion
   markThreadRead(threadId: String!, lastSeenReplyId: String): MarkThreadReadResultErrorUnion
+  setMessageReminder(messageId: ID!, remindAt: String!): MessageReminderErrorUnion
+  removeMessageReminder(reminderId: ID!): DeleteMessageReminderErrorUnion
+  completeMessageReminder(reminderId: ID!): DeleteMessageReminderErrorUnion
 }
 
 type MyReadState {
@@ -373,6 +397,7 @@ type Query {
   chatUnread: ChatUnreadErrorUnion
   searchMessages(searchQuery: String, msgType: String!, tagId: String, filters: SearchFiltersInput, pagination: SearchPaginationInput!): MessageListSearchErrorUnion
   getAllTags(status: String!, pagination: TagsListPaginationInput!, sortBy: String, sortOrder: SortDirectionEnum, searchQuery: String, createdByUserId: String): AllTagsResponseTypeErrorUnion
+  messageReminders(conversationId: ID!): [MessageReminder!]!
 }
 
 input SearchFiltersInput {
