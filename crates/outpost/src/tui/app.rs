@@ -116,6 +116,58 @@ impl DeskCompose {
     }
 }
 
+/// The files a terminal pastes for a drag and drop: one or more paths,
+/// space-separated, each quoted or backslash-escaped, or `file://` URLs.
+/// `None` unless every word is an existing absolute file.
+pub fn dropped_files(text: &str) -> Option<Vec<PathBuf>> {
+    let mut words = vec![];
+    let (mut cur, mut quote, mut chars) = (String::new(), None, text.trim().chars());
+    while let Some(c) = chars.next() {
+        match (c, quote) {
+            ('\\', None) => cur.extend(chars.next()),
+            ('\'' | '"', None) => quote = Some(c),
+            (c, Some(q)) if c == q => quote = None,
+            (c, None) if c.is_whitespace() => {
+                if !cur.is_empty() {
+                    words.push(std::mem::take(&mut cur));
+                }
+            }
+            (c, _) => cur.push(c),
+        }
+    }
+    if !cur.is_empty() {
+        words.push(cur);
+    }
+    let paths: Vec<PathBuf> = words
+        .into_iter()
+        .map(|w| match w.strip_prefix("file://") {
+            Some(rest) => PathBuf::from(percent_decode(rest)),
+            None => PathBuf::from(w),
+        })
+        .collect();
+    (!paths.is_empty() && paths.iter().all(|p| p.is_absolute() && p.is_file())).then_some(paths)
+}
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let Some(v) = s
+                .get(i + 1..i + 3)
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+        {
+            out.push(v);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// Written, parsed, waiting for y/e/n.
 #[derive(Debug, Clone)]
 pub struct DeskPending {
@@ -579,7 +631,7 @@ impl App {
                                 ticket_id: p.compose.ticket_id,
                                 text: p.body,
                                 note: p.compose.note,
-                                files: vec![],
+                                files: std::mem::take(&mut self.pending_files),
                                 recipients: changed.then_some(p.recipients),
                             }]
                         }
@@ -724,21 +776,21 @@ impl App {
         vec![]
     }
 
-    /// Bracketed paste. A dropped file arrives as its path: attach it.
+    /// Bracketed paste. Dropped files arrive as their paths: attach them
+    /// (Chat messages and Desk replies); anything else is text.
     pub fn on_paste(&mut self, text: &str) {
-        let trimmed = text.trim().trim_matches(|c| c == '\'' || c == '"');
-        let unescaped = trimmed.replace("\\ ", " ");
-        let path = PathBuf::from(&unescaped);
-        if self.tab == Tab::Chat
-            && !unescaped.contains('\n')
-            && path.is_absolute()
-            && path.is_file()
+        if matches!(self.tab, Tab::Chat | Tab::Desk)
+            && let Some(paths) = dropped_files(text)
         {
-            self.attach_file(&unescaped);
-            if self.focus == Focus::Sidebar {
-                self.focus = Focus::Messages;
+            for p in paths {
+                self.attach_file(&p.to_string_lossy());
             }
-            self.mode = Mode::Insert;
+            if self.tab == Tab::Chat {
+                if self.focus == Focus::Sidebar {
+                    self.focus = Focus::Messages;
+                }
+                self.mode = Mode::Insert;
+            }
             return;
         }
         if self.mode == Mode::Insert {
@@ -773,7 +825,12 @@ impl App {
                     .map(|n| n.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 self.pending_files.push(expanded);
-                format!("attached {name} — enter sends, :detach removes all")
+                let how = if self.tab == Tab::Desk {
+                    "goes with the next reply (r)"
+                } else {
+                    "enter sends"
+                };
+                format!("attached {name} — {how}, :detach removes all")
             }
             Err(e) => format!("{raw}: {e}"),
         };
@@ -2546,6 +2603,38 @@ mod tests {
                 if *ticket_id == ticket && message_id == "m-last" && comment == "FYI" && recipients.to == ["boss@acme.io"]),
             "{cmds:?}"
         );
+    }
+
+    #[test]
+    fn dropped_files_in_terminal_formats() {
+        let dir = std::env::temp_dir().join(format!("outpost drop {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a b.png"), dir.join("c.txt"));
+        std::fs::write(&a, "x").unwrap();
+        std::fs::write(&b, "y").unwrap();
+        let (ad, bd) = (a.display().to_string(), b.display().to_string());
+        let want = Some(vec![a.clone(), b.clone()]);
+        assert_eq!(
+            dropped_files(&format!(
+                "{} {}",
+                ad.replace(' ', "\\ "),
+                bd.replace(' ', "\\ ")
+            )),
+            want
+        );
+        assert_eq!(dropped_files(&format!("'{ad}' '{bd}' ")), want);
+        assert_eq!(
+            dropped_files(&format!(
+                "file://{} file://{}",
+                ad.replace(' ', "%20"),
+                bd.replace(' ', "%20")
+            )),
+            want
+        );
+        assert_eq!(dropped_files(&format!("\"{ad}\"")), Some(vec![a.clone()]));
+        assert_eq!(dropped_files(&format!("see {ad}")), None);
+        assert_eq!(dropped_files("hello world"), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
