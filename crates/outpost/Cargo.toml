@@ -28,3 +28,4 @@ syntect = { version = "5.3.0", default-features = false, features = ["default-sy
 tracing.workspace = true
 ratatui-image = { version = "12", default-features = false, features = ["crossterm"] }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+base64 = "0.23.1"

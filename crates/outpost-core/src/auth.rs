@@ -559,6 +559,13 @@ pub async fn access_token(
     let tokens = creds::load_tokens(name)
         .await?
         .ok_or_else(|| Error::not_signed_in(name))?;
+    // An encrypted token (JWE, 5 parts) can never pass Inbox's signature check; say why.
+    if tokens.access_token.split('.').count() == 5 {
+        return Err(Error::NotSignedIn(format!(
+            "profile `{name}`: authentik issued an encrypted access token (JWE), which Inbox cannot verify; \
+             clear \"Encryption Key\" on the provider and run `outpost login` again"
+        )));
+    }
     if !force_refresh && tokens.expires_at > now() + REFRESH_SKEW {
         return Ok(tokens.access_token);
     }

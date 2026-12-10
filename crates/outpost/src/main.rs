@@ -112,6 +112,8 @@ enum ConfigCmd {
 
 #[derive(Subcommand)]
 enum DebugCmd {
+    /// Show the stored access token's claims (never the token itself).
+    Token,
     /// Print live socket events as NDJSON until interrupted.
     Socket,
     /// Fetch the schema by introspection and write the subset the operations use.
@@ -223,6 +225,9 @@ async fn run(cli: Cli) -> Result<()> {
             Ok(())
         }
         Cmd::Debug {
+            cmd: DebugCmd::Token,
+        } => debug_token(&resolve(profile)?).await,
+        Cmd::Debug {
             cmd: DebugCmd::Socket,
         } => debug_socket(&resolve(profile)?).await,
         Cmd::Debug {
@@ -301,6 +306,69 @@ fn prompt_secret(profile: &str) -> Result<String> {
         return Err(Error::Config("no client secret given".into()));
     }
     Ok(secret)
+}
+
+/// Decodes the access token's payload (no signature check: this is for
+/// reading what authentik put in it, not for trusting it).
+async fn debug_token(r: &Resolved) -> Result<()> {
+    use base64::Engine;
+    let tokens = creds::load_tokens(&r.name)
+        .await?
+        .ok_or_else(|| Error::not_signed_in(&r.name))?;
+    if tokens.access_token.split('.').count() == 5 {
+        return Err(Error::Config(
+            "the access token is encrypted (JWE): the authentik provider has an Encryption Key set. \
+             Inbox verifies signed tokens only; clear \"Encryption Key\" in the provider's advanced \
+             protocol settings, then run `outpost login` again"
+                .into(),
+        ));
+    }
+    let payload = tokens
+        .access_token
+        .split('.')
+        .nth(1)
+        .and_then(|p| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(p)
+                .ok()
+        })
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .ok_or_else(|| Error::Config("the access token is not a JWT".into()))?;
+    let show = |k: &str| {
+        payload
+            .get(k)
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| "(missing)".into())
+    };
+    println!("profile    {}", r.name);
+    println!("iss        {}", show("iss"));
+    println!("aud        {}", show("aud"));
+    println!("azp        {}", show("azp"));
+    println!("expected   aud = {}", r.profile.client_id);
+    println!("email      {}", show("email"));
+    println!("preferred_username {}", show("preferred_username"));
+    println!("scope      {}", show("scope"));
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    match payload["exp"].as_i64() {
+        Some(exp) => println!("exp        in {} s", exp - now),
+        None => println!("exp        (missing)"),
+    }
+    let mut keys: Vec<&String> = payload
+        .as_object()
+        .map(|o| o.keys().collect())
+        .unwrap_or_default();
+    keys.sort();
+    println!(
+        "claims     {}",
+        keys.iter()
+            .map(|k| k.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    Ok(())
 }
 
 async fn debug_socket(r: &Resolved) -> Result<()> {
