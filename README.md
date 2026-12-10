@@ -47,6 +47,7 @@ and your messages, reactions and ticket actions apply locally.
 | `o`, `D` | open an attachment (image viewer, text preview) / save it to Downloads |
 | `/` | search messages |
 | `:attach <path>` | attach a file; dropping a file on the terminal works too |
+| `:paste-image` | attach the image on the clipboard |
 | `ctrl-z` | suspend to the shell; `fg` resumes |
 | `ctrl-k` | command palette: go to or do anything |
 | `g`, `]` | prefixes; a popup shows what can follow |
@@ -69,7 +70,7 @@ outpost chat react '#backend' <message-id> tada [--remove]
 outpost chat edit '#backend' <message-id> "new text"
 outpost chat delete '#backend' <message-id> [--yes]
 outpost chat pin '#backend' <message-id> [--remove]
-outpost unread
+outpost unread [--cache] [--format '✉ {mentions} · desk {desk}']   # --cache: no network, for tmux/prompts
 outpost status [set online|away|dnd|invisible]
 outpost desk list [--status open|snoozed|closed|all]
 outpost desk read <id>

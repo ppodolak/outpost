@@ -91,8 +91,8 @@ typing notices (throttled, stopped on send) and typing shown per channel and per
 composer (`ctrl-e`, `:e`); `tab` completion of `@person`, `#channel`,
 `:emoji:`; outbox: sends that fail offline are retried after reconnect with
 the same `clientMessageId` (verified once-only against a fake server). Not
-yet: the outbox lives in memory, not
-yet in the SQLite `outbox` table, so it does not survive quitting.
+yet: the outbox lives in memory, and in the SQLite `outbox`
+table, so it survives quitting (verified across a restart).
 
 Accept: every Team Chat MVP feature in ADR-0001 works from TUI and command;
 send while offline queues and delivers on reconnect exactly once; drafts
@@ -175,19 +175,20 @@ Prod settings (P3), CHANGELOG, tag `v1.0.0`.
 | P2 | Desktop notifications + DND/quiet hours | **Done (2026-12-10):** mentions, DMs, replies to your threads, assignments; not while the conversation is on screen in a focused window; 5 s per-conversation coalescing; `:dnd`, quiet hours, custom notifier command |
 | P3 | `outpost watch` NDJSON + scripting hooks | **Done (2026-12-10):** one classifier for both; hooks get the watch line on stdin, 10 s timeout, 4 concurrent, refused from a group/other-writable config; run from the TUI and `watch` |
 | P4 | Themes | **Done (2026-12-10):** themes remap the 8 ANSI colour slots the UI uses; `default`, `light`, `high-contrast` shipped; user themes in `<config>/themes/`; `NO_COLOR` wins |
-| P5 | Custom emoji images, clipboard image paste | Inline images moved into M3 (ADR-0015) |
+| P5 | Custom emoji images, clipboard image paste | Clipboard paste **done (2026-12-10)** (`:paste-image`: osascript on macOS, wl-paste/xclip on Linux); custom emoji images: see below |
 | P6 | Multi-workspace | **Done (2026-12-10), smaller than planned:** Inbox allows one organisation per account, so a workspace is a profile (own credentials and cache already). `:profile <name>` and the palette restart outpost in place on another profile; no background sockets for the others |
 | P7 | AI teammate (`:ai`, Desk reply suggestions) | **Done in part (2026-12-10):** Inbox's AI teammates answer in their home channel (`agentHome`), so `:ai <question>` and the palette post there and open it; agent channels show `✦`; the demo has a teammate that answers. Desk reply suggestions: no API found in Inbox, not built |
 
 Additional suggestions not yet decided (candidates for later ADRs):
 
-- **emacs keymap preset** — table only, cheap once remapping exists.
+- **emacs keymap preset** — not done: outpost is modal (`i` to write); an emacs
+  feel needs a non-modal composer, not just a key table. `[keys]` covers rebinding.
 - **`outpost watch --api-key`** on public `/v1/events` for bots/CI without a
   person signing in.
 - **Message reminders / "remind me"** — Inbox has `messageReminder` schema.
 - **Saved searches / custom sidebar sections** (pinned channels, filters).
-- **tmux/status-line integration:** `outpost unread --format '{mentions}'`
-  for shell prompts and tmux status bars.
+- **tmux/status-line integration:** done: `outpost unread --cache --format '…'` (the TUI
+  writes unread state to the cache every 5 s).
 - **Mark-as-read policy options** (on view / on scroll to bottom / manual).
 
 ## Risks

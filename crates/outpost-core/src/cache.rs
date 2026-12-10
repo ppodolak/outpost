@@ -137,6 +137,9 @@ impl Cache {
                 )));
             }
         }
+        // Added after schema 2; created in place so existing caches keep their data.
+        conn.execute_batch("CREATE TABLE IF NOT EXISTS outbox (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, json TEXT NOT NULL);")
+            .map_err(db)?;
         Ok(Self { conn })
     }
 
@@ -330,6 +333,75 @@ impl Cache {
         }
     }
 
+    /// Unread state as the UI sees it now, for `outpost unread --cache`
+    /// (status bars poll it without signing in).
+    pub fn save_unread(&mut self, channels: &[Channel], tickets: &[Ticket]) -> Result<()> {
+        let tx = self.conn.transaction().map_err(db)?;
+        tx.execute("DELETE FROM channels", []).map_err(db)?;
+        for (i, c) in channels.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO channels (id, position, json) VALUES (?1, ?2, ?3)",
+                params![c.id, i as i64, json(c)?],
+            )
+            .map_err(db)?;
+        }
+        for t in tickets {
+            upsert_ticket(&tx, t)?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('synced_at', ?1)",
+            [now().to_string()],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
+    /// When the UI last wrote its state (Unix seconds).
+    pub fn synced_at(&self) -> Result<Option<i64>> {
+        let v: Option<String> = self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = 'synced_at'", [], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(db)?;
+        Ok(v.and_then(|v| v.parse().ok()))
+    }
+
+    /// A command that could not be sent yet (ADR-0006 outbox), under its client id.
+    pub fn outbox_add(&mut self, id: &str, cmd: &Command) -> Result<()> {
+        self.conn
+            .execute(
+                "INSERT OR REPLACE INTO outbox (id, created_at, json) VALUES (?1, ?2, ?3)",
+                params![id, now(), json(cmd)?],
+            )
+            .map_err(db)?;
+        Ok(())
+    }
+
+    pub fn outbox_remove(&mut self, id: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM outbox WHERE id = ?1", [id])
+            .map_err(db)?;
+        Ok(())
+    }
+
+    /// Unsent commands, oldest first.
+    pub fn outbox(&self) -> Result<Vec<(String, Command)>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT id, json FROM outbox ORDER BY created_at, rowid")
+            .map_err(db)?;
+        let rows: Vec<(String, String)> = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(db)?
+            .collect::<Result<_, _>>()
+            .map_err(db)?;
+        rows.into_iter()
+            .map(|(id, j)| Ok((id, parse(&j)?)))
+            .collect()
+    }
+
     pub fn drafts(&self) -> Result<BTreeMap<String, String>> {
         let mut stmt = self
             .conn
@@ -494,6 +566,28 @@ mod tests {
         c.apply(&Event::MessageUpdated(m)).unwrap();
         assert!(c.search("roadmap", 10).unwrap().is_empty());
         assert!(c.search("\"; DROP TABLE messages", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn outbox_survives_and_drains() {
+        let (mut c, _) = demo_cache();
+        let send = Command::Send {
+            channel_id: "backend".into(),
+            text: "later".into(),
+            thread_root: None,
+            files: vec![],
+        };
+        c.outbox_add("outpost-1", &send).unwrap();
+        c.outbox_add(
+            "outpost-2",
+            &Command::MarkRead {
+                channel_id: "x".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(c.outbox().unwrap()[0], ("outpost-1".to_owned(), send));
+        c.outbox_remove("outpost-1").unwrap();
+        assert_eq!(c.outbox().unwrap().len(), 1);
     }
 
     #[test]

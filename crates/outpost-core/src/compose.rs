@@ -3,7 +3,7 @@
 
 use crate::model::Ticket;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Recipients {
     pub to: Vec<String>,
     pub cc: Vec<String>,

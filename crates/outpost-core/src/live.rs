@@ -1165,6 +1165,7 @@ impl Live {
         mut commands: mpsc::Receiver<Command>,
         events: mpsc::Sender<Event>,
         errors: mpsc::Sender<String>,
+        mut store: Option<crate::cache::Cache>,
     ) {
         let (sock_tx, mut sock_rx) = mpsc::unbounded_channel::<(String, Vec<Value>)>();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<(String, Value)>();
@@ -1207,7 +1208,11 @@ impl Live {
 
         let mut connected_before = false;
         // Sends that failed on the network, retried after the next reconnect.
-        let mut outbox: Vec<(String, Command)> = Vec::new();
+        // Kept in the cache too, so quitting while offline loses nothing.
+        let mut outbox: Vec<(String, Command)> = store
+            .as_ref()
+            .and_then(|c| c.outbox().ok())
+            .unwrap_or_default();
         loop {
             let produced = tokio::select! {
                 cmd = commands.recv() => {
@@ -1217,6 +1222,9 @@ impl Live {
                             let id = client_id();
                             match self.send(send.clone(), id.clone()).await {
                                 Err(Error::Network(e)) => {
+                                    if let Some(c) = store.as_mut() {
+                                        let _ = c.outbox_add(&id, &send);
+                                    }
                                     outbox.push((id, send));
                                     Err(Error::Network(format!("{e}; message queued, it will be sent when the connection is back")))
                                 }
@@ -1238,22 +1246,34 @@ impl Live {
                     Ok(out)
                 }
                 Some(up) = conn_rx.recv() => {
-                    if up && connected_before {
+                    if !up {
+                        Ok(vec![])
+                    } else {
                         // Reconnected: whatever happened meanwhile is only in a fresh load.
-                        let mut out = self.load().await.map(|s| vec![Event::Resynced(s)]);
+                        let mut out = if connected_before { self.load().await.map(|s| vec![Event::Resynced(s)]) } else { Ok(vec![]) };
+                        connected_before = true;
+                        // Queued sends, from this run or a previous one, go out now, once each.
                         let mut still = Vec::new();
                         for (id, send) in std::mem::take(&mut outbox) {
-                            match self.send(send.clone(), id.clone()).await {
-                                Ok(evs) => { if let Ok(o) = out.as_mut() { o.extend(evs) } }
-                                Err(Error::Network(_)) => still.push((id, send)),
+                            let result = self.send(send.clone(), id.clone()).await;
+                            match result {
+                                Err(Error::Network(_)) => {
+                                    still.push((id, send));
+                                    continue;
+                                }
+                                Ok(evs) => {
+                                    if let Ok(o) = out.as_mut() {
+                                        o.extend(evs);
+                                    }
+                                }
                                 Err(e) => tracing::warn!("queued message dropped: {e}"),
+                            }
+                            if let Some(c) = store.as_mut() {
+                                let _ = c.outbox_remove(&id);
                             }
                         }
                         outbox = still;
                         out
-                    } else {
-                        connected_before |= up;
-                        Ok(vec![])
                     }
                 }
             };

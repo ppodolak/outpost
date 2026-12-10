@@ -202,8 +202,9 @@ pub enum Event {
     ActivityAdded(Activity),
 }
 
-/// Requests from the UI to a backend.
-#[derive(Debug, Clone, PartialEq)]
+/// Requests from the UI to a backend. Serializable so unsent ones can wait
+/// in the cache's outbox.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Command {
     Send {
         channel_id: Id,

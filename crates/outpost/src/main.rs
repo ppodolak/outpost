@@ -40,7 +40,14 @@ enum Cmd {
         cmd: cli::DeskCmd,
     },
     /// Unread conversations across chat and desk.
-    Unread,
+    Unread {
+        /// Read the local cache only: no sign-in, no network (for status bars).
+        #[arg(long)]
+        cache: bool,
+        /// One line with {chat} {mentions} {dms} {desk} {total} {age}, e.g. "✉ {mentions}".
+        #[arg(long)]
+        format: Option<String>,
+    },
     /// Print live events as JSON lines until interrupted; `[[hooks]]` run too.
     Watch {
         /// Only these event types (comma-separated), e.g. mention,dm,desk.assigned.
@@ -167,7 +174,7 @@ async fn run(cli: Cli) -> Result<()> {
     match cmd {
         Cmd::Chat { cmd } => cli::chat(cmd, demo, profile, json).await,
         Cmd::Desk { cmd } => cli::desk(cmd, demo, profile, json).await,
-        Cmd::Unread => cli::unread(demo, profile, json).await,
+        Cmd::Unread { cache, format } => cli::unread(demo, profile, json, cache, format).await,
         Cmd::Watch { types } => cli::watch(types, demo, profile).await,
         Cmd::Status { cmd } => {
             let set = cmd.map(|StatusCmd::Set { state }| state);

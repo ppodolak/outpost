@@ -621,7 +621,8 @@ pub async fn watch(types: Vec<String>, demo: bool, profile: Option<&str>) -> Res
         }
         Source::Live(l) => {
             let s = l.snapshot().clone();
-            tokio::spawn(l.run(cmd_rx, ev_tx, err_tx));
+            // `watch` sends nothing, so it needs no outbox.
+            tokio::spawn(l.run(cmd_rx, ev_tx, err_tx, None));
             s
         }
     };
@@ -675,8 +676,28 @@ fn apply_to_snapshot(snap: &mut Snapshot, e: Event) {
     }
 }
 
-pub async fn unread(demo: bool, profile: Option<&str>, json: bool) -> Result<()> {
-    let src = Source::open(demo, profile).await?;
+/// `outpost unread`: what is waiting. `--cache` reads the cache the TUI keeps
+/// (no sign-in, no network; for status bars); `--format` prints one line.
+pub async fn unread(
+    demo: bool,
+    profile: Option<&str>,
+    json: bool,
+    cached: bool,
+    format: Option<String>,
+) -> Result<()> {
+    let (src, age) = if cached && !demo {
+        let resolved = outpost_core::config::load()?.resolve(profile)?;
+        let cache = outpost_core::cache::Cache::open(&outpost_core::cache::Cache::path_for(
+            &resolved.name,
+        ))?;
+        let snap = cache
+            .load_snapshot()?
+            .ok_or_else(|| Error::NotFound("nothing cached yet; run outpost once".into()))?;
+        let age = cache.synced_at()?.map(|t| now() - t);
+        (Source::Demo(snap), age)
+    } else {
+        (Source::open(demo, profile).await?, Some(0))
+    };
     let snap = src.snap();
     let chats: Vec<&Channel> = snap.channels.iter().filter(|c| c.unread > 0).collect();
     let tickets: Vec<&Ticket> = snap
@@ -684,8 +705,29 @@ pub async fn unread(demo: bool, profile: Option<&str>, json: bool) -> Result<()>
         .iter()
         .filter(|t| t.unread && t.status != TicketStatus::Closed)
         .collect();
+    if let Some(fmt) = format {
+        let mentions: u32 = chats.iter().map(|c| c.mentions).sum();
+        let chat: u32 = chats.iter().map(|c| c.unread).sum();
+        let dms = chats
+            .iter()
+            .filter(|c| c.kind == ChannelKind::Direct)
+            .count();
+        let line = fmt
+            .replace("{chat}", &chat.to_string())
+            .replace("{mentions}", &mentions.to_string())
+            .replace("{dms}", &dms.to_string())
+            .replace("{desk}", &tickets.len().to_string())
+            .replace("{total}", &(chat as usize + tickets.len()).to_string())
+            .replace(
+                "{age}",
+                &age.map(|a| a.to_string()).unwrap_or_else(|| "?".into()),
+            );
+        println!("{line}");
+        return Ok(());
+    }
     if json {
         print_json(&json!({
+            "age_seconds": age,
             "chat": to_json(&chats),
             "desk": to_json(&tickets.iter().map(|t| json!({"id": t.id, "subject": t.subject, "customer": t.customer})).collect::<Vec<_>>()),
             "total": chats.iter().map(|c| c.unread as usize).sum::<usize>() + tickets.len(),

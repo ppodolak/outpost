@@ -1,6 +1,7 @@
 //! Full-screen client (ADR-0008, ADR-0014).
 
 mod app;
+mod clipboard;
 mod keymap;
 mod markdown;
 mod media;
@@ -100,6 +101,7 @@ pub async fn run_live(resolved: Resolved) -> Result<()> {
         }
     };
     let backend_api = api.clone();
+    let backend_profile = resolved.name.clone();
     tokio::spawn(async move {
         let mut backoff = 1;
         loop {
@@ -108,7 +110,9 @@ pub async fn run_live(resolved: Resolved) -> Result<()> {
                     if ev_tx.send(Event::Resynced(snap)).await.is_err() {
                         return;
                     }
-                    live.run(cmd_rx, ev_tx, err_tx).await;
+                    // A second connection to the cache for the outbox; SQLite WAL allows both.
+                    let store = Cache::open(&Cache::path_for(&backend_profile)).ok();
+                    live.run(cmd_rx, ev_tx, err_tx, store).await;
                     return;
                 }
                 Err(e) => {
@@ -165,6 +169,7 @@ async fn run(
         },
     ));
     let mut input = EventStream::new();
+    let mut last_unread_save = std::time::Instant::now();
     let mut term = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
     // Finished downloads: the attachment, and the action waiting for it.
@@ -225,6 +230,13 @@ async fn run(
             // Animated GIFs in the viewer need frames faster than the 250 ms tick.
             _ = tokio::time::sleep(next_wake(&app, &media)) => {
                 app.on_tick();
+                // ponytail: rewrites unread state every 5 s whether or not it changed; a few rows, fine.
+                if last_unread_save.elapsed() >= Duration::from_secs(5) && !app.demo {
+                    last_unread_save = std::time::Instant::now();
+                    if let Some(c) = cache.as_mut() {
+                        let _ = c.save_unread(&app.data.channels, &app.data.tickets);
+                    }
+                }
                 vec![]
             }
             _ = term.recv() => break Ok(()),
@@ -271,6 +283,13 @@ async fn run(
             }
         } else if app.search_request.take().is_some() {
             app.set_results(vec![]);
+        }
+        if app.paste_image_request {
+            app.paste_image_request = false;
+            match clipboard::save_image() {
+                Ok(path) => app.attach_pasted(&path),
+                Err(e) => app.flash = Some((e, std::time::Instant::now())),
+            }
         }
         if app.editor_request {
             app.editor_request = false;

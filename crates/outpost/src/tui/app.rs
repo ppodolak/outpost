@@ -170,6 +170,8 @@ pub struct App {
     pub suspend: bool,
     /// Set by ctrl-e / `:e`; the run loop opens `$EDITOR` on the composer.
     pub editor_request: bool,
+    /// Set by `:paste-image`; the run loop reads the clipboard.
+    pub paste_image_request: bool,
     pub keymap: Keymap,
     /// Unsent text per conversation key (channel, or channel/thread root).
     pub drafts: BTreeMap<String, String>,
@@ -241,6 +243,7 @@ impl App {
             requested: std::collections::HashSet::new(),
             suspend: false,
             editor_request: false,
+            paste_image_request: false,
             keymap: Keymap::default(),
             drafts: BTreeMap::new(),
             composer_key: String::new(),
@@ -724,6 +727,15 @@ impl App {
         }
     }
 
+    /// The clipboard image is saved; attach it and go to the composer.
+    pub fn attach_pasted(&mut self, path: &std::path::Path) {
+        self.attach_file(&path.to_string_lossy());
+        if self.focus == Focus::Sidebar {
+            self.focus = Focus::Messages;
+        }
+        self.mode = Mode::Insert;
+    }
+
     fn attach_file(&mut self, raw: &str) {
         let expanded = match raw.strip_prefix("~/") {
             Some(rest) => std::env::var_os("HOME")
@@ -1126,6 +1138,13 @@ impl App {
                 }
                 self.mode = Mode::Insert;
                 self.editor_request = true;
+            }
+            (Some("paste-image" | "pi"), _) => {
+                if self.tab == Tab::Chat {
+                    self.paste_image_request = true;
+                } else {
+                    return self.say("images attach to chat messages; switch to Chat (2)".into());
+                }
             }
             (Some("detach"), _) => {
                 self.pending_files.clear();
