@@ -169,19 +169,13 @@ pub fn can_open_browser() -> bool {
 /// or `w3m` only exits after loading the callback we are about to serve.
 /// `false` when the launcher is missing or fails within two seconds.
 pub async fn open_browser(url: &str) -> bool {
-    let opener = std::env::var("BROWSER").unwrap_or_else(|_| {
-        if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        }
-        .to_owned()
-    });
     // `$BROWSER` may carry arguments, e.g. "open -a Safari" (split on spaces, no shell).
-    let mut argv = opener.split_whitespace();
-    let program = argv.next().unwrap_or("open").to_owned();
-    let child = tokio::process::Command::new(program)
-        .args(argv)
+    let argv: Vec<String> = match std::env::var("BROWSER") {
+        Ok(b) if !b.trim().is_empty() => b.split_whitespace().map(str::to_owned).collect(),
+        _ => crate::platform::opener(),
+    };
+    let child = tokio::process::Command::new(&argv[0])
+        .args(&argv[1..])
         .arg(url)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -609,17 +603,11 @@ pub async fn login_handoff(
     })
 }
 
-/// The clipboard as text: `pbpaste` on macOS, `wl-paste` or `xclip` on Linux.
+/// The clipboard as text (see `platform::clipboard_text_command`).
 async fn read_clipboard() -> Option<String> {
-    let (program, args): (&str, &[&str]) = if cfg!(target_os = "macos") {
-        ("pbpaste", &[])
-    } else if std::env::var_os("WAYLAND_DISPLAY").is_some() {
-        ("wl-paste", &["--no-newline"])
-    } else {
-        ("xclip", &["-selection", "clipboard", "-o"])
-    };
-    let out = tokio::process::Command::new(program)
-        .args(args)
+    let argv = crate::platform::clipboard_text_command();
+    let out = tokio::process::Command::new(&argv[0])
+        .args(&argv[1..])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()

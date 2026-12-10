@@ -1,7 +1,7 @@
 //! `:paste-image` (ADR-0015): the clipboard image saved as a PNG to attach.
-//! macOS: `osascript` (no extra tools); Linux: `wl-paste` or `xclip`.
+//! macOS: `osascript` (no extra tools); Linux: `wl-paste` or `xclip`;
+//! Windows: PowerShell.
 
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -54,6 +54,26 @@ pub fn save_image() -> Result<PathBuf, String> {
         }
         return Ok(path);
     }
+    if cfg!(windows) {
+        // A PowerShell single-quoted string: only `'` needs escaping, as `''`.
+        let target = path.display().to_string().replace('\'', "''");
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms; Add-Type -AssemblyName System.Drawing; \
+             $i = [System.Windows.Forms.Clipboard]::GetImage(); if ($null -eq $i) {{ exit 1 }}; \
+             $i.Save('{target}', [System.Drawing.Imaging.ImageFormat]::Png)"
+        );
+        let ok = Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok || std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) == 0 {
+            let _ = std::fs::remove_file(&path);
+            return Err("the clipboard holds no image".into());
+        }
+        return Ok(path);
+    }
     let (program, args): (&str, &[&str]) = if on_path("wl-paste") {
         ("wl-paste", &["--no-newline", "--type", "image/png"])
     } else if on_path("xclip") {
@@ -73,10 +93,9 @@ pub fn save_image() -> Result<PathBuf, String> {
     if !out.status.success() || !out.stdout.starts_with(b"\x89PNG") {
         return Err("the clipboard holds no image".into());
     }
-    let mut f = std::fs::OpenOptions::new()
+    let mut f = outpost_core::platform::private_file()
         .write(true)
         .create_new(true)
-        .mode(0o600)
         .open(&path)
         .map_err(|e| e.to_string())?;
     std::io::Write::write_all(&mut f, &out.stdout).map_err(|e| e.to_string())?;

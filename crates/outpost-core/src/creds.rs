@@ -6,7 +6,6 @@
 
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -161,7 +160,7 @@ fn file_load(dir: &Path, account: &str) -> Result<Option<String>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e.into()),
     };
-    if meta.permissions().mode() & 0o077 != 0 {
+    if crate::platform::readable_by_others(&meta) {
         return Err(Error::Config(format!(
             "{0} is accessible by other users; refusing to read it. Run `chmod 600 {0}`.",
             path.display()
@@ -171,15 +170,13 @@ fn file_load(dir: &Path, account: &str) -> Result<Option<String>> {
 }
 
 fn file_save(dir: &Path, account: &str, value: &str) -> Result<()> {
-    fs::create_dir_all(dir)?;
-    fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
+    crate::platform::private_dir(dir)?;
     let path = file_path(dir, account);
     let tmp = path.with_extension("tmp");
-    let mut f = fs::OpenOptions::new()
+    let mut f = crate::platform::private_file()
         .write(true)
         .create(true)
         .truncate(true)
-        .mode(0o600)
         .open(&tmp)?;
     f.write_all(value.as_bytes())?;
     f.sync_all()?;
@@ -194,12 +191,14 @@ fn file_delete(dir: &Path, account: &str) -> Result<()> {
     }
 }
 
-#[cfg(test)]
+// The only test checks Unix file modes.
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     #[test]
     fn file_round_trip_and_permissions() {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let d = dir.path().join("credentials");
         file_save(&d, "prod/client-secret", "s3cret").unwrap();

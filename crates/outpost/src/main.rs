@@ -168,13 +168,43 @@ fn long_version() -> &'static str {
 async fn main() -> ExitCode {
     outpost_core::init_tls();
     let cli = Cli::parse();
-    match run(cli).await {
+    let profile = cli.profile.clone();
+    let signs_in = matches!(cli.cmd, Some(Cmd::Login { .. } | Cmd::Logout { .. }));
+    let mut result = run(cli).await;
+    // Expired or missing session in a terminal: offer to sign in, then do what was asked.
+    if let Err(Error::NotSignedIn(why)) = &result
+        && !signs_in
+        && std::io::stdin().is_terminal()
+        && std::io::stderr().is_terminal()
+    {
+        eprintln!("{why}");
+        if ask("Sign in now?") {
+            result = match resolve(profile.as_deref()) {
+                Ok(r) => match login(&r, false, false).await {
+                    Ok(()) => run(Cli::parse()).await,
+                    Err(e) => Err(e),
+                },
+                Err(e) => Err(e),
+            };
+        }
+    }
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("error: {e}");
             ExitCode::from(e.exit_code() as u8)
         }
     }
+}
+
+/// `question [Y/n]` on the terminal; Enter means yes.
+fn ask(question: &str) -> bool {
+    use std::io::Write;
+    eprint!("{question} [Y/n] ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin().read_line(&mut line).is_ok()
+        && matches!(line.trim().to_ascii_lowercase().as_str(), "" | "y" | "yes")
 }
 
 fn resolve(profile: Option<&str>) -> Result<Resolved> {

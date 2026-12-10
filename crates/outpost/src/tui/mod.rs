@@ -20,7 +20,6 @@ use outpost_core::live::Live;
 use outpost_core::model::{Attachment, Snapshot};
 use outpost_core::model::{Command, Event};
 use outpost_core::{Result, demo};
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::sync::mpsc;
 
 use app::{App, MediaRequest, Mode};
@@ -176,8 +175,7 @@ async fn run(
     ));
     let mut input = EventStream::new();
     let mut last_unread_save = std::time::Instant::now();
-    let mut term = signal(SignalKind::terminate())?;
-    let mut hangup = signal(SignalKind::hangup())?;
+    let mut stop = stop_signals()?;
     // Finished downloads: the attachment, and the action waiting for it.
     let (dl_tx, mut dl_rx) = mpsc::unbounded_channel::<DownloadDone>();
 
@@ -245,8 +243,7 @@ async fn run(
                 }
                 vec![]
             }
-            _ = term.recv() => break Ok(()),
-            _ = hangup.recv() => break Ok(()),
+            _ = stop.recv() => break Ok(()),
         };
         let mut cmds = cmds;
         cmds.extend(app.load_requests());
@@ -355,13 +352,18 @@ async fn run(
     );
     ratatui::restore();
     if let Some(profile) = app.switch_to.take() {
-        // Restart in place on the other profile: credentials and cache are per profile already.
-        use std::os::unix::process::CommandExt;
+        // Restart on the other profile: credentials and cache are per profile already.
         let exe = std::env::current_exe()?;
-        let err = std::process::Command::new(exe)
-            .arg("--profile")
-            .arg(&profile)
-            .exec();
+        let mut cmd = std::process::Command::new(exe);
+        cmd.arg("--profile").arg(&profile);
+        #[cfg(unix)]
+        let err = std::os::unix::process::CommandExt::exec(&mut cmd);
+        // No exec on Windows: run the new client in this console and pass on how it ended.
+        #[cfg(not(unix))]
+        let err = match cmd.status() {
+            Ok(s) => std::process::exit(s.code().unwrap_or(1)),
+            Err(e) => e,
+        };
         return Err(outpost_core::Error::Other(anyhow::anyhow!(
             "could not switch to {profile}: {err}"
         )));
@@ -425,19 +427,17 @@ fn edit_in_editor(
     text: &str,
 ) -> std::io::Result<Option<String>> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
     let path =
         std::env::temp_dir().join(format!("outpost-{}-{}.md", std::process::id(), view::now()));
-    let mut f = std::fs::OpenOptions::new()
+    let mut f = outpost_core::platform::private_file()
         .write(true)
         .create_new(true)
-        .mode(0o600)
         .open(&path)?;
     f.write_all(text.as_bytes())?;
     drop(f);
     let editor = std::env::var("VISUAL")
         .or_else(|_| std::env::var("EDITOR"))
-        .unwrap_or_else(|_| "vi".into());
+        .unwrap_or_else(|_| if cfg!(windows) { "notepad" } else { "vi" }.into());
     let mut argv = editor.split_whitespace();
     let program = argv.next().unwrap_or("vi").to_owned();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
@@ -462,7 +462,52 @@ fn edit_in_editor(
     Ok(result)
 }
 
+/// SIGTERM / SIGHUP on Unix, closing the console on Windows: quit cleanly.
+struct StopSignals {
+    #[cfg(unix)]
+    term: tokio::signal::unix::Signal,
+    #[cfg(unix)]
+    hangup: tokio::signal::unix::Signal,
+    #[cfg(windows)]
+    close: tokio::signal::windows::CtrlClose,
+}
+
+impl StopSignals {
+    async fn recv(&mut self) {
+        #[cfg(unix)]
+        tokio::select! {
+            _ = self.term.recv() => {}
+            _ = self.hangup.recv() => {}
+        }
+        #[cfg(windows)]
+        self.close.recv().await;
+    }
+}
+
+fn stop_signals() -> std::io::Result<StopSignals> {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        Ok(StopSignals {
+            term: signal(SignalKind::terminate())?,
+            hangup: signal(SignalKind::hangup())?,
+        })
+    }
+    #[cfg(windows)]
+    {
+        Ok(StopSignals {
+            close: tokio::signal::windows::ctrl_close()?,
+        })
+    }
+}
+
 /// ctrl-z: give the terminal back, stop until `fg`, then take it again.
+/// Windows has no job control, so there it only says so.
+#[cfg(not(unix))]
+fn suspend(_terminal: &mut ratatui::DefaultTerminal) {}
+
+/// ctrl-z: give the terminal back, stop until `fg`, then take it again.
+#[cfg(unix)]
 fn suspend(terminal: &mut ratatui::DefaultTerminal) {
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
     ratatui::restore();

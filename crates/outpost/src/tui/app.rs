@@ -1522,6 +1522,10 @@ impl App {
                 self.mode = Mode::Palette;
             }
             Action::Help => self.mode = Mode::Help,
+            Action::Suspend if cfg!(windows) => {
+                return self
+                    .say("Windows has no job control; open another terminal tab instead".into());
+            }
             Action::Suspend => self.suspend = true,
             Action::EditMessage
             | Action::DeleteMessage

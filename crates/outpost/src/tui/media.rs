@@ -158,6 +158,18 @@ pub struct Media {
     inflight: std::collections::HashSet<String>,
 }
 
+/// File types the system opener would execute rather than display.
+fn runs_when_opened(path: &std::path::Path) -> bool {
+    const RUNS: &[&str] = &[
+        "exe", "com", "bat", "cmd", "msi", "msix", "ps1", "vbs", "vbe", "js", "jse", "wsf", "scr",
+        "hta", "lnk", "pif", "cpl", "jar", "app", "command", "tool", "sh", "terminal", "pkg",
+        "dmg", "appimage", "desktop", "run",
+    ];
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| RUNS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
 /// Where a downloaded attachment is kept (ADR-0015 disk cache).
 pub fn cached_path(a: &Attachment) -> PathBuf {
     paths::cache_dir().join("media").join(safe_file_name(&a.id))
@@ -378,12 +390,17 @@ impl Media {
                 path
             }
         };
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
-        Command::new(opener)
+        if runs_when_opened(&path) {
+            return Err(Error::Config(format!(
+                "not opening {}: the system would run it, not show it. It is saved at {}",
+                a.name,
+                path.display()
+            )));
+        }
+        let argv = outpost_core::platform::opener();
+        let opener = argv[0].clone();
+        Command::new(&argv[0])
+            .args(&argv[1..])
             .arg(&path)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -567,5 +584,25 @@ mod tests {
         ));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+}
+
+#[cfg(test)]
+mod open_tests {
+    #[test]
+    fn executables_are_not_opened() {
+        for f in [
+            "setup.EXE",
+            "run.cmd",
+            "x.ps1",
+            "Tool.app",
+            "go.command",
+            "a.sh",
+        ] {
+            assert!(super::runs_when_opened(std::path::Path::new(f)), "{f}");
+        }
+        for f in ["report.pdf", "photo.png", "notes.txt", "noext"] {
+            assert!(!super::runs_when_opened(std::path::Path::new(f)), "{f}");
+        }
     }
 }

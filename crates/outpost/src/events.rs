@@ -200,13 +200,12 @@ async fn run_hook_within(argv: &[String], input: &str, limit: Duration) -> std::
 
 /// Hooks run user programs: refuse them from a config file others can edit.
 pub fn load_hooks(raw: &[outpost_core::config::TomlValue]) -> outpost_core::Result<Vec<Hook>> {
-    use std::os::unix::fs::PermissionsExt;
     if raw.is_empty() {
         return Ok(vec![]);
     }
     let path = outpost_core::config::config_path();
     if let Ok(meta) = std::fs::metadata(&path)
-        && meta.permissions().mode() & 0o022 != 0
+        && outpost_core::platform::writable_by_others(&meta)
     {
         return Err(outpost_core::Error::Config(format!(
             "{} has [[hooks]] but others can write to it; run `chmod go-w {}`",

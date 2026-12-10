@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 fn home() -> PathBuf {
     std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
 }
@@ -16,11 +17,28 @@ fn xdg(var: &str, fallback: &str) -> PathBuf {
         .unwrap_or_else(|| home().join(fallback))
 }
 
+/// `%APPDATA%` / `%LOCALAPPDATA%` on Windows (ADR-0020).
+fn windows_dir(var: &str) -> Option<PathBuf> {
+    cfg!(windows)
+        .then(|| std::env::var_os(var))
+        .flatten()
+        .filter(|v| !v.is_empty())
+        .map(|v| PathBuf::from(v).join("outpost"))
+}
+
 pub fn config_dir() -> PathBuf {
+    if std::env::var_os("XDG_CONFIG_HOME").is_none()
+        && let Some(d) = windows_dir("APPDATA")
+    {
+        return d;
+    }
     xdg("XDG_CONFIG_HOME", ".config").join("outpost")
 }
 
 pub fn state_dir() -> PathBuf {
+    if let Some(d) = windows_dir("LOCALAPPDATA") {
+        return d.join("state");
+    }
     if cfg!(target_os = "macos") {
         home().join("Library/Application Support/outpost")
     } else {
@@ -29,6 +47,9 @@ pub fn state_dir() -> PathBuf {
 }
 
 pub fn cache_dir() -> PathBuf {
+    if let Some(d) = windows_dir("LOCALAPPDATA") {
+        return d.join("cache");
+    }
     if cfg!(target_os = "macos") {
         home().join("Library/Caches/outpost")
     } else {

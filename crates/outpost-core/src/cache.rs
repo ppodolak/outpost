@@ -6,7 +6,6 @@
 //! so a model change is not a migration.
 
 use std::collections::BTreeMap;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OptionalExtension, params};
@@ -77,8 +76,7 @@ impl Cache {
     /// fails to open, is moved aside and rebuilt; its drafts are carried over.
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+            crate::platform::private_dir(dir)?;
         }
         match Self::open_existing(path) {
             Ok(c) => Ok(c),
@@ -102,10 +100,9 @@ impl Cache {
 
     fn open_existing(path: &Path) -> Result<Self> {
         // Create with 0600 before SQLite touches it; WAL files inherit the mode.
-        std::fs::OpenOptions::new()
+        crate::platform::private_file()
             .create(true)
             .append(true)
-            .mode(0o600)
             .open(path)?;
         let conn = Connection::open(path).map_err(db)?;
         Self::init(conn)
@@ -617,8 +614,11 @@ mod tests {
             c.set_draft("k", "keep me").unwrap();
             c.conn.execute_batch("PRAGMA user_version = 99").unwrap();
         }
+        #[cfg(unix)]
         assert_eq!(
-            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            std::os::unix::fs::PermissionsExt::mode(
+                &std::fs::metadata(&path).unwrap().permissions()
+            ) & 0o777,
             0o600
         );
         let c = Cache::open(&path).unwrap();
