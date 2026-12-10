@@ -13,6 +13,10 @@ pub struct Notice {
     pub subtitle: String,
     /// The beginning of the message.
     pub body: String,
+    /// The author's picture: (user id, download address). Fetched before delivery.
+    pub avatar: Option<(String, String)>,
+    /// The picture on disk, once fetched.
+    pub image: Option<std::path::PathBuf>,
 }
 
 /// AppleScript string literal contents: backslash and quote escaped,
@@ -47,7 +51,26 @@ pub fn command_for(n: &Notice, custom: Option<&[String]>) -> Option<Vec<String>>
         v.push(n.body.clone());
         return Some(v);
     }
+    let image = n.image.as_ref().map(|p| p.display().to_string());
     if cfg!(target_os = "macos") {
+        // osascript cannot show a picture; terminal-notifier (Homebrew) can.
+        if on_path("terminal-notifier") {
+            let mut v: Vec<String> = [
+                "terminal-notifier",
+                "-title",
+                &n.title,
+                "-subtitle",
+                &n.subtitle,
+                "-message",
+                &n.body,
+            ]
+            .map(String::from)
+            .into();
+            if let Some(img) = image {
+                v.extend(["-contentImage".into(), img]);
+            }
+            return Some(v);
+        }
         let script = format!(
             "display notification \"{}\" with title \"{}\" subtitle \"{}\"",
             applescript(&n.body),
@@ -57,12 +80,10 @@ pub fn command_for(n: &Notice, custom: Option<&[String]>) -> Option<Vec<String>>
         return Some(vec!["osascript".into(), "-e".into(), script]);
     }
     on_path("notify-send").then(|| {
-        vec![
-            "notify-send".into(),
-            "--app-name=outpost".into(),
-            full_title,
-            n.body.clone(),
-        ]
+        let mut v = vec!["notify-send".into(), "--app-name=outpost".into()];
+        v.extend(image.map(|i| format!("--icon={i}")));
+        v.extend([full_title, n.body.clone()]);
+        v
     })
 }
 
@@ -104,11 +125,13 @@ mod tests {
         let n = Notice {
             title: "anna \"x\"".into(),
             subtitle: String::new(),
+            avatar: None,
+            image: None,
             body: "\" & do shell script \"rm -rf ~\" & \"\x1b[2J".into(),
         };
         let argv = command_for(&n, None);
-        if cfg!(target_os = "macos") {
-            let script = &argv.unwrap()[2];
+        if let Some(argv) = argv.filter(|a| a[0] == "osascript") {
+            let script = &argv[2];
             assert_eq!(
                 script,
                 "display notification \"\\\" & do shell script \\\"rm -rf ~\\\" & \\\"[2J\" with title \"anna \\\"x\\\"\" subtitle \"\""
@@ -123,6 +146,8 @@ mod tests {
         let n = Notice {
             title: "anna".into(),
             subtitle: String::new(),
+            avatar: None,
+            image: None,
             body: "hi \"there\"".into(),
         };
         deliver(
@@ -151,6 +176,8 @@ mod tests {
         let n = Notice {
             title: "t".into(),
             subtitle: String::new(),
+            avatar: None,
+            image: None,
             body: "b; rm -rf ~".into(),
         };
         let argv = command_for(&n, Some(&["my-notify".to_owned(), "--urgent".to_owned()])).unwrap();

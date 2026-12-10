@@ -15,6 +15,7 @@ fn user(id: &str, name: &str, presence: Presence) -> (Id, User) {
             id: id.into(),
             name: name.into(),
             presence,
+            avatar: None,
         },
     )
 }

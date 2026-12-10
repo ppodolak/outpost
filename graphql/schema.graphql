@@ -457,6 +457,7 @@ type User {
   username: String
   displayName: String
   defaultChatChannelId: String
+  userAvatar: UserAvatar
 }
 
 enum UserAccountStatus {
@@ -464,7 +465,15 @@ enum UserAccountStatus {
   ACTIVE
 }
 
+type UserAvatar {
+  image: UserFile
+}
+
 union UserErrorUnion = Error | User
+
+type UserFile {
+  downloadUrl: String
+}
 
 type UserList {
   items: [User]

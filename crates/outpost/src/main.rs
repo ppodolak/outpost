@@ -244,6 +244,8 @@ async fn run(cli: Cli) -> Result<()> {
                 title: "Anna · #general".into(),
                 subtitle: "mentioned you (test from outpost)".into(),
                 body: "Notifications work: this is how a mention looks.".into(),
+                avatar: None,
+                image: None,
             };
             let custom = cfg.notifications.command.as_deref();
             match tui::notify::command_for(&n, custom) {
@@ -252,6 +254,11 @@ async fn run(cli: Cli) -> Result<()> {
                         .args(&argv[1..])
                         .status()?;
                     println!("ran {} ({st})", argv[0]);
+                    if cfg!(target_os = "macos") && custom.is_none() && argv[0] == "osascript" {
+                        println!(
+                            "For pictures (sender's avatar) in notifications: brew install terminal-notifier"
+                        );
+                    }
                     if cfg!(target_os = "macos") && custom.is_none() {
                         println!(
                             "No banner? System Settings → Notifications → Script Editor: allow notifications.\n\

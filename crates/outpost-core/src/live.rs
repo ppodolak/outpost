@@ -465,6 +465,7 @@ impl Live {
                         id,
                         name,
                         presence: Presence::Offline,
+                        avatar: opt(&u["userAvatar"]["image"]["downloadUrl"]),
                     },
                 )
             })

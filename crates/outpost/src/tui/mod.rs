@@ -250,8 +250,31 @@ async fn run(
             }
         }
         // ponytail: SQLite calls run on the UI task; they are sub-millisecond at this size. Move to a writer task if profiles show stalls.
-        for n in std::mem::take(&mut app.notices) {
-            notify::deliver(&n, notifier.as_deref());
+        for mut n in std::mem::take(&mut app.notices) {
+            match (&api, n.avatar.clone()) {
+                // Fetch the sender's picture first (cached on disk), then show.
+                (Some(api), Some((user, url))) => {
+                    let (api, notifier) = (api.clone(), notifier.clone());
+                    tokio::spawn(async move {
+                        let file = url.rsplit('/').next().unwrap_or_default();
+                        let a = Attachment {
+                            id: format!("avatar-{user}-{file}"),
+                            name: "avatar".into(),
+                            size: 0,
+                            mime: "image".into(),
+                            url: Some(url),
+                        };
+                        let cached = media::cached_path(&a);
+                        n.image = if cached.is_file() {
+                            Some(cached)
+                        } else {
+                            media::download(&api, &a).await.ok()
+                        };
+                        notify::deliver(&n, notifier.as_deref());
+                    });
+                }
+                _ => notify::deliver(&n, notifier.as_deref()),
+            }
         }
         for req in std::mem::take(&mut app.media_requests) {
             let a = match &req {

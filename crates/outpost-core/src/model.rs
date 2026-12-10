@@ -21,6 +21,9 @@ pub struct User {
     pub id: Id,
     pub name: String,
     pub presence: Presence,
+    /// Where Inbox serves the profile picture.
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

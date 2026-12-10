@@ -2045,7 +2045,13 @@ impl App {
                     .is_some_and(|x| x.assignee.as_deref() == Some(self.data.me.as_str()));
                 let now_mine = t.assignee.as_deref() == Some(self.data.me.as_str());
                 if now_mine && !was_mine && !self.self_assigned.contains(&t.id) {
-                    self.notify_about(&t.id, t.customer.clone(), "assigned to you", &t.subject);
+                    self.notify_about(
+                        &t.id,
+                        t.customer.clone(),
+                        "assigned to you",
+                        &t.subject,
+                        None,
+                    );
                 }
                 self.self_assigned.retain(|id| id != &t.id);
                 let selected = self.selected_ticket().map(|x| x.id.clone());
@@ -2070,7 +2076,14 @@ impl App {
     /// Queues a desktop notification unless notifications are off, do not
     /// disturb or quiet hours apply, or the same conversation notified in the
     /// last 5 seconds.
-    fn notify_about(&mut self, key: &str, title: String, subtitle: &str, body: &str) {
+    fn notify_about(
+        &mut self,
+        key: &str,
+        title: String,
+        subtitle: &str,
+        body: &str,
+        from: Option<&str>,
+    ) {
         let dnd = self.dnd_until.is_some_and(|u| u > now_secs());
         if !self.notify.enabled || dnd || self.notify.quiet.is_some_and(in_quiet_hours) {
             return;
@@ -2092,10 +2105,16 @@ impl App {
         if clean.chars().count() > 140 {
             body.push('…');
         }
+        let avatar = from.and_then(|id| {
+            let url = self.data.users.get(id)?.avatar.clone()?;
+            Some((id.to_owned(), url))
+        });
         self.notices.push(super::notify::Notice {
             title,
             subtitle: subtitle.to_owned(),
             body,
+            avatar,
+            image: None,
         });
     }
 
@@ -2139,7 +2158,7 @@ impl App {
                 } else {
                     m.text.clone()
                 };
-                self.notify_about(&m.channel_id, title, why, &text);
+                self.notify_about(&m.channel_id, title, why, &text, Some(&m.author_id));
             }
         }
         for bucket in [
