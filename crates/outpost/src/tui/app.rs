@@ -160,6 +160,11 @@ pub struct App {
     pub typing: BTreeMap<Id, Vec<(Id, Instant)>>,
     pub flash: Option<(String, Instant)>,
     pub quit: bool,
+    /// Profiles from config, for switching; and the one in use.
+    pub profiles: Vec<String>,
+    pub profile: String,
+    /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
+    pub switch_to: Option<String>,
     requested: std::collections::HashSet<Id>,
     /// Set by ctrl-z; the run loop hands the terminal back to the shell.
     pub suspend: bool,
@@ -230,6 +235,9 @@ impl App {
             typing: BTreeMap::new(),
             flash: None,
             quit: false,
+            profiles: Vec::new(),
+            profile: String::new(),
+            switch_to: None,
             requested: std::collections::HashSet::new(),
             suspend: false,
             editor_request: false,
@@ -448,6 +456,13 @@ impl App {
                 label: format!("Set status: {label}"),
                 hint: "action".into(),
                 action: Action::SetPresence(presence),
+            });
+        }
+        for p in self.profiles.iter().filter(|p| **p != self.profile) {
+            items.push(PaletteItem {
+                label: format!("Switch to profile: {p}"),
+                hint: "workspace".into(),
+                action: Action::SwitchProfile(p.clone()),
             });
         }
         let mut seen = Vec::new();
@@ -1078,6 +1093,17 @@ impl App {
             }
             (Some("pins"), _) => return self.apply(Action::ShowPins),
             (Some("dnd"), arg) => return self.dnd(arg),
+            (Some("profile" | "ws"), None) => {
+                let list = if self.profiles.is_empty() {
+                    "none in config".to_owned()
+                } else {
+                    self.profiles.join(", ")
+                };
+                return self.say(format!("profile {} · others: {list}", self.profile));
+            }
+            (Some("profile" | "ws"), Some(name)) => {
+                return self.apply(Action::SwitchProfile(name.to_owned()));
+            }
             (Some("e" | "edit"), None) if self.tab == Tab::Chat => {
                 if self.focus == Focus::Sidebar {
                     self.focus = Focus::Messages;
@@ -1326,6 +1352,18 @@ impl App {
                 }
             }
             Action::SetPresence(p) => return vec![Command::SetPresence(p)],
+            Action::SwitchProfile(name) => {
+                if name == self.profile {
+                    return self.say(format!("already on {name}"));
+                }
+                if !self.profiles.contains(&name) {
+                    return self.say(format!(
+                        "no profile `{name}` in config ({})",
+                        self.profiles.join(", ")
+                    ));
+                }
+                self.switch_to = Some(name);
+            }
             Action::OpenChannel(i) => return self.open_channel(i),
             Action::OpenTicket(i) => {
                 self.tab = Tab::Desk;
@@ -2590,6 +2628,28 @@ mod tests {
         t.assignee = Some("me".into());
         a.on_event(Event::TicketUpdated(t));
         assert_eq!(a.notices.last().unwrap().title, "Assigned to you");
+    }
+
+    #[test]
+    fn switching_profiles_from_command_line_and_palette() {
+        let mut a = app();
+        a.profiles = vec!["local".into(), "staging".into()];
+        a.profile = "local".into();
+        a.run_command("profile nope");
+        assert!(a.switch_to.is_none());
+        a.run_command("profile staging");
+        assert_eq!(a.switch_to.as_deref(), Some("staging"));
+        a.palette_query = "switch".into();
+        assert!(
+            a.palette_items()
+                .iter()
+                .any(|i| i.label == "Switch to profile: staging")
+        );
+        assert!(
+            !a.palette_items()
+                .iter()
+                .any(|i| i.label == "Switch to profile: local")
+        );
     }
 
     #[test]

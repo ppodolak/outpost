@@ -125,6 +125,8 @@ pub async fn run_live(resolved: Resolved) -> Result<()> {
     let config = outpost_core::config::load()?;
     let keys = config.keys.clone();
     let mut app = App::new(initial, false).with_drafts(drafts);
+    app.profiles = config.profiles.keys().cloned().collect();
+    app.profile = resolved.name.clone();
     app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
     app.notify = notify_settings(&config.notifications)?;
     theme::init(config.ui.theme.as_deref()).map_err(outpost_core::Error::Config)?;
@@ -294,7 +296,7 @@ async fn run(
             app.suspend = false;
             suspend(&mut terminal);
         }
-        if app.quit {
+        if app.quit || app.switch_to.is_some() {
             break Ok(());
         }
     };
@@ -304,6 +306,18 @@ async fn run(
         crossterm::event::DisableFocusChange
     );
     ratatui::restore();
+    if let Some(profile) = app.switch_to.take() {
+        // Restart in place on the other profile: credentials and cache are per profile already.
+        use std::os::unix::process::CommandExt;
+        let exe = std::env::current_exe()?;
+        let err = std::process::Command::new(exe)
+            .arg("--profile")
+            .arg(&profile)
+            .exec();
+        return Err(outpost_core::Error::Other(anyhow::anyhow!(
+            "could not switch to {profile}: {err}"
+        )));
+    }
     result
 }
 

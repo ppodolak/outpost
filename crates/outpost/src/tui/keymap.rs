@@ -38,6 +38,7 @@ pub enum Action {
     DeskNote,
     DeskReplyAll,
     TicketTags,
+    SwitchProfile(String),
     Suspend,
     OpenAttachment,
     SaveAttachment,

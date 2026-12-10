@@ -51,6 +51,8 @@ and your messages, reactions and ticket actions apply locally.
 | `ctrl-k` | command palette: go to or do anything |
 | `g`, `]` | prefixes; a popup shows what can follow |
 | `?` | all keys |
+| `:profile <name>` | switch to another profile (account or environment) |
+| `:dnd 1h`, `:dnd off` | do not disturb |
 | `:q` or `q` | quit |
 
 ## Commands
