@@ -53,6 +53,13 @@ enum Cmd {
         /// Only these event types (comma-separated), e.g. mention,dm,desk.assigned.
         #[arg(long, value_delimiter = ',')]
         types: Vec<String>,
+        /// Follow the help desk event log with an API key instead of a signed-in
+        /// person (bots, CI): message.received, message.sent, conversation.assigned, …
+        #[arg(long)]
+        api_key: bool,
+        /// With --api-key: resume where this consumer name left off (saved on the server).
+        #[arg(long, requires = "api_key")]
+        consumer: Option<String>,
     },
     /// Show your availability, or `status set online|away|dnd|invisible`.
     Status {
@@ -187,7 +194,23 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Chat { cmd } => cli::chat(cmd, demo, profile, json).await,
         Cmd::Desk { cmd } => cli::desk(cmd, demo, profile, json).await,
         Cmd::Unread { cache, format } => cli::unread(demo, profile, json, cache, format).await,
-        Cmd::Watch { types } => cli::watch(types, demo, profile).await,
+        Cmd::Watch {
+            types,
+            api_key: true,
+            consumer,
+        } => {
+            let resolved = outpost_core::config::load()?.resolve(profile)?;
+            eprintln!("following the help desk event log; ctrl-c stops");
+            outpost_core::public_api::follow_events(&resolved, &types, consumer.as_deref(), |e| {
+                use std::io::Write;
+                let mut out = std::io::stdout().lock();
+                writeln!(out, "{e}")?;
+                out.flush()?;
+                Ok(())
+            })
+            .await
+        }
+        Cmd::Watch { types, .. } => cli::watch(types, demo, profile).await,
         Cmd::Status { cmd } => {
             let set = cmd.map(|StatusCmd::Set { state }| state);
             cli::status(set, demo, profile, json).await

@@ -78,6 +78,7 @@ outpost desk reply <id> "text"            # or pipe the body; --attach file
 outpost desk reply <id> --all --cc boss@acme.io "text"
 outpost desk note <id> "internal text"
 outpost chat remind "#backend" <message-id> 2h   # or tomorrow, 14:30, done
+outpost watch --api-key --consumer my-bot   # help desk event log for bots, no sign-in (API key)
 outpost desk forward <message-id> --to boss@acme.io --comment "FYI"   # needs an API key
 outpost desk send --from support@acme.io --to jan@x.io --subject "Hi" "text"
 outpost desk tag <id> +billing -vip

@@ -2,7 +2,9 @@
 //! SDK (ADR-0019). The app API has neither; /v1 needs an organization API key
 //! and acts as the user who created it.
 
-use elasticemail_inbox::apis::{configuration::Configuration, inboxes_api, messages_api};
+use elasticemail_inbox::apis::{
+    configuration::Configuration, events_api, inboxes_api, messages_api,
+};
 use elasticemail_inbox::models;
 
 use crate::config::Resolved;
@@ -17,7 +19,7 @@ async fn api_key(resolved: &Resolved) -> Result<String> {
     }
     let argv = resolved.profile.api_key_command.as_ref().ok_or_else(|| {
         Error::Config(
-            "forwarding and new email need an Inbox API key (Settings → API keys): set OUTPOST_API_KEY \
+            "this needs an Inbox API key (Settings → API keys): set OUTPOST_API_KEY \
              or `api_key_command` in the profile"
                 .into(),
         )
@@ -134,4 +136,59 @@ pub async fn send(
         .await
         .map_err(sdk_err)?;
     Ok(r.data.conversation_id)
+}
+
+/// Follows the organisation's help desk event log (`/v1/events`, long
+/// polling) and hands each event, as the API's JSON, to `on_event`. Starts at
+/// `consumer`'s saved checkpoint when given (and saves it as it goes), else now.
+/// Runs until `on_event` fails or the API does.
+pub async fn follow_events(
+    resolved: &Resolved,
+    types: &[String],
+    consumer: Option<&str>,
+    mut on_event: impl FnMut(serde_json::Value) -> Result<()>,
+) -> Result<()> {
+    let cfg = config(resolved).await?;
+    let mut cursor = match consumer {
+        Some(c) => events_api::get_event_checkpoint(&cfg, c)
+            .await
+            .ok()
+            .map(|r| r.data.cursor),
+        None => None,
+    };
+    let since = cursor.is_none().then(|| jiff::Timestamp::now().to_string());
+    let types = (!types.is_empty()).then(|| types.to_vec());
+    let mut first = true;
+    loop {
+        let page = events_api::list_events(
+            &cfg,
+            cursor.as_deref(),
+            if first { since.clone() } else { None },
+            types.clone(),
+            None,
+            Some(100),
+            Some(25),
+        )
+        .await
+        .map_err(sdk_err)?;
+        first = false;
+        for e in &page.data {
+            on_event(serde_json::to_value(e).map_err(|e| Error::Other(e.into()))?)?;
+        }
+        if page.data.is_empty() {
+            // The server holds an empty poll for `wait`; never spin if it does not.
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        if let Some(next) = page.next_cursor.filter(|n| cursor.as_ref() != Some(n)) {
+            if let Some(c) = consumer {
+                let req = models::PutEventCheckpointRequest {
+                    cursor: next.clone(),
+                };
+                events_api::put_event_checkpoint(&cfg, c, req)
+                    .await
+                    .map_err(sdk_err)?;
+            }
+            cursor = Some(next);
+        }
+    }
 }

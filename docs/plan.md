@@ -184,7 +184,8 @@ Additional suggestions not yet decided (candidates for later ADRs):
 - **emacs keymap preset** — not done: outpost is modal (`i` to write); an emacs
   feel needs a non-modal composer, not just a key table. `[keys]` covers rebinding.
 - **`outpost watch --api-key`** on public `/v1/events` for bots/CI without a
-  person signing in.
+  person signing in. **Done (2026-12-10):** long polling through the official SDK,
+  the API's own event JSON per line, `--consumer NAME` resumes from a server-side checkpoint.
 - **Message reminders / "remind me"** — **done (2026-12-10):** `m` or `:remind 30m|2h|1d|tomorrow|14:30|done`
   on a message, `chat remind`, ⏰ marks, a notification and an Activity entry when due, `reminder` event for `watch`/hooks.
 - **Saved searches / custom sidebar sections** (pinned channels, filters).
