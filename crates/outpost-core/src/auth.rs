@@ -536,6 +536,91 @@ async fn respond(stream: &mut tokio::net::TcpStream, status: &str, body: &str) {
     let _ = stream.write_all(msg.as_bytes()).await;
 }
 
+/// Sign-in through Inbox's own browser hand-off (ADR-0018), the flow the
+/// mobile app uses: Inbox's web login, then a one-time code bound to our PKCE
+/// verifier, exchanged at `/native/consume` for the web session's tokens.
+/// The code arrives on an `inbox://` link the terminal cannot receive, so the
+/// user copies it from the page into the terminal.
+pub async fn login_handoff(
+    http: &reqwest::Client,
+    resolved: &Resolved,
+    open: bool,
+) -> Result<Tokens> {
+    let api = resolved.profile.api_url.trim_end_matches('/');
+    ensure_secure(api)?;
+    let verifier = random_token(32);
+    let url = format!(
+        "{api}/native/login?challenge={}&client=mobile",
+        pkce_challenge(&verifier)
+    );
+    let opened = open && open_browser(&url).await;
+    if opened {
+        eprintln!("Opened the browser to sign in. If it did not open, visit:\n\n  {url}\n");
+    } else {
+        eprintln!("Open this address in a browser to sign in:\n\n  {url}\n");
+    }
+    eprintln!(
+        "After signing in, the page says \"Returning to the Inbox app…\". Copy its \"open it manually\"\n\
+         link (right-click → Copy Link) and paste it here within a minute, then press Enter:"
+    );
+    if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        return Err(Error::Config(
+            "`outpost login` needs a terminal to paste the sign-in link into".into(),
+        ));
+    }
+    let code = parse_handoff_code(&read_pasted_line().await?)?;
+    let resp = http
+        .get(format!("{api}/native/consume"))
+        .query(&[
+            ("code", code.as_str()),
+            ("verifier", verifier.as_str()),
+            ("client", "mobile"),
+        ])
+        .send()
+        .await?;
+    if !resp.status().is_success() {
+        let status = resp.status();
+        let reason = resp
+            .json::<serde_json::Value>()
+            .await
+            .ok()
+            .and_then(|v| v["reason"].as_str().map(str::to_owned))
+            .unwrap_or_default();
+        return Err(match reason.as_str() {
+            "INVALID_CODE" => Error::Config("the sign-in link expired or was already used (it is valid for a minute); run `outpost login` again".into()),
+            _ => Error::Server(format!("sign-in hand-off refused ({status} {reason})")),
+        });
+    }
+    let t: TokenResponse = resp.json().await?;
+    Ok(Tokens {
+        email: t.id_token.as_deref().and_then(email_from_id_token),
+        access_token: t.access_token,
+        refresh_token: t.refresh_token,
+        expires_at: now() + t.expires_in.unwrap_or(300),
+    })
+}
+
+/// The hand-off code from what was pasted: the `inbox://callback?code=…` link,
+/// any address with `code=`, or the bare 43-character code.
+pub fn parse_handoff_code(input: &str) -> Result<String> {
+    let input = input.trim();
+    let code = match input.split_once("code=") {
+        Some((_, rest)) => rest.split(['&', '#']).next().unwrap_or(""),
+        None => input,
+    };
+    if code.len() == 43
+        && code
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        Ok(code.to_owned())
+    } else {
+        Err(Error::Config(
+            "that is not the sign-in link; copy the \"open it manually\" link from the page".into(),
+        ))
+    }
+}
+
 /// A valid access token for the profile, refreshing when it is about to
 /// expire or when `force_refresh` is set (after a 401).
 pub async fn access_token(
@@ -568,6 +653,12 @@ pub async fn access_token(
     }
     if !force_refresh && tokens.expires_at > now() + REFRESH_SKEW {
         return Ok(tokens.access_token);
+    }
+    // Hand-off tokens belong to Inbox's web client, which only Inbox can refresh.
+    if resolved.profile.login == crate::config::LoginMethod::Handoff {
+        return Err(Error::NotSignedIn(format!(
+            "the session for `{name}` has expired; run `outpost login` (quick while the browser is still signed in to Inbox)"
+        )));
     }
     let refresh_token = tokens
         .refresh_token
@@ -648,6 +739,18 @@ mod tests {
             .is_err()
         );
         assert!(parse_pasted("hello world", "s1").is_err());
+    }
+
+    #[test]
+    fn handoff_code_from_link_or_bare() {
+        let code = "A".repeat(43);
+        assert_eq!(
+            parse_handoff_code(&format!("inbox://callback?code={code}")).unwrap(),
+            code
+        );
+        assert_eq!(parse_handoff_code(&format!("  {code}\n")).unwrap(), code);
+        assert!(parse_handoff_code("inbox://callback?code=short").is_err());
+        assert!(parse_handoff_code("https://example.com/").is_err());
     }
 
     #[test]

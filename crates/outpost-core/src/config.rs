@@ -92,9 +92,21 @@ pub struct Profile {
     pub client_id: String,
     /// argv whose stdout is the OIDC client secret (ADR-0004).
     pub client_secret_command: Option<Vec<String>>,
+    /// How `outpost login` signs in (ADR-0018): `oidc` (authentik directly) or
+    /// `handoff` (Inbox's browser hand-off at `<api_url>/native/login`).
+    #[serde(default)]
+    pub login: LoginMethod,
     /// Only here to refuse it with a useful message.
     #[serde(default)]
     client_secret: Option<toml::Value>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LoginMethod {
+    #[default]
+    Oidc,
+    Handoff,
 }
 
 /// A profile together with the name it was selected by.
@@ -114,6 +126,9 @@ fn builtin(name: &str) -> Option<Profile> {
             auth_issuer: "https://auth.inbox.elasticemail.com/application/o/inbox-mobile/".into(),
             client_id: "rUYahnS32erAgBrpfBOvxjarTzN40FlhUXZX22jF".into(),
             client_secret_command: None,
+            // The inbox-mobile provider encrypts its tokens (JWE), which Inbox cannot verify;
+            // the hand-off returns Inbox's own web session tokens instead (ADR-0018).
+            login: LoginMethod::Handoff,
             client_secret: None,
         }),
         _ => None,

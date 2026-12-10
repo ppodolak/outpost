@@ -244,6 +244,17 @@ async fn run(cli: Cli) -> Result<()> {
 }
 
 async fn login(r: &Resolved, device: bool, reset_secret: bool) -> Result<()> {
+    if r.profile.login == outpost_core::config::LoginMethod::Handoff {
+        let tokens =
+            auth::login_handoff(&outpost_core::http_client(), r, auth::can_open_browser()).await?;
+        creds::save_tokens(&r.name, &tokens).await?;
+        eprintln!(
+            "Signed in to `{}` as {}.",
+            r.name,
+            tokens.email.as_deref().unwrap_or("unknown email")
+        );
+        return Ok(());
+    }
     // Public clients (Inbox's mobile client) need no secret; `--secret` stores one for a confidential client.
     let secret = if reset_secret {
         let s = prompt_secret(&r.name)?;

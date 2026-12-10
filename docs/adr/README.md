@@ -23,3 +23,4 @@ ADR that supersedes the old one; accepted ADRs are not rewritten.
 | [0015](0015-media-emoji-images-gifs-attachments.md) | Media in the terminal — emoji, images, GIFs and attachments | accepted |
 | [0016](0016-schema-source-repo-file-or-introspection.md) | Schema source — Inbox's committed SDL file or live introspection | accepted |
 | [0017](0017-native-client-is-public.md) | The native client is public; the client secret is optional | accepted |
+| [0018](0018-sign-in-through-inbox-handoff.md) | Sign in through Inbox's browser hand-off when authentik tokens are unusable | accepted |
