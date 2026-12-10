@@ -16,6 +16,50 @@ pub struct Config {
     /// Normal-mode key overrides: `"<keys>" = "<action>"` or `"none"` (ADR-0008).
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
+    #[serde(default)]
+    pub notifications: Notifications,
+}
+
+/// `[notifications]` (ADR-0013).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Notifications {
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Local time window without notifications, e.g. "22:00-08:00".
+    pub quiet_hours: Option<String>,
+    /// argv of your own notifier; title and body are appended.
+    pub command: Option<Vec<String>>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            quiet_hours: None,
+            command: None,
+        }
+    }
+}
+
+/// "22:00-08:00" → minutes since midnight (start, end). The window may wrap midnight.
+pub fn parse_quiet_hours(s: &str) -> Result<(u32, u32), String> {
+    let minutes = |t: &str| -> Option<u32> {
+        let (h, m) = t.trim().split_once(':')?;
+        let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+        (h < 24 && m < 60).then_some(h * 60 + m)
+    };
+    let (a, b) = s
+        .split_once('-')
+        .ok_or_else(|| format!("quiet_hours `{s}`: write it like \"22:00-08:00\""))?;
+    match (minutes(a), minutes(b)) {
+        (Some(a), Some(b)) => Ok((a, b)),
+        _ => Err(format!("quiet_hours `{s}`: write it like \"22:00-08:00\"")),
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -142,6 +186,23 @@ client_id = "abc"
     fn key_overrides_parse() {
         let c = parse("[keys]\n\"ctrl-p\" = \"palette\"\n\"q\" = \"none\"").unwrap();
         assert_eq!(c.keys["ctrl-p"], "palette");
+    }
+
+    #[test]
+    fn notifications_section() {
+        let c = parse("[notifications]\nquiet_hours = \"22:00-08:00\"").unwrap();
+        assert!(c.notifications.enabled);
+        assert_eq!(
+            parse_quiet_hours(c.notifications.quiet_hours.as_deref().unwrap()),
+            Ok((1320, 480))
+        );
+        assert!(parse_quiet_hours("25:00-08:00").is_err());
+        assert!(
+            !parse("[notifications]\nenabled = false")
+                .unwrap()
+                .notifications
+                .enabled
+        );
     }
 
     #[test]

@@ -1,0 +1,145 @@
+//! Desktop notifications (ADR-0013): macOS Notification Center through
+//! `osascript`, `notify-send` on Linux, the terminal bell otherwise, or the
+//! user's own command. Programs get argv, never a shell line.
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    pub title: String,
+    pub body: String,
+}
+
+/// AppleScript string literal contents: backslash and quote escaped,
+/// control characters dropped.
+fn applescript(s: &str) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .flat_map(|c| match c {
+            '\\' => vec!['\\', '\\'],
+            '"' => vec!['\\', '"'],
+            c => vec![c],
+        })
+        .collect()
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(program).is_file()))
+}
+
+/// The argv that shows `n`, or `None` for the terminal bell.
+pub fn command_for(n: &Notice, custom: Option<&[String]>) -> Option<Vec<String>> {
+    if let Some(argv) = custom.filter(|a| !a.is_empty()) {
+        let mut v = argv.to_vec();
+        v.push(n.title.clone());
+        v.push(n.body.clone());
+        return Some(v);
+    }
+    if cfg!(target_os = "macos") {
+        let script = format!(
+            "display notification \"{}\" with title \"{}\"",
+            applescript(&n.body),
+            applescript(&n.title)
+        );
+        return Some(vec!["osascript".into(), "-e".into(), script]);
+    }
+    on_path("notify-send").then(|| {
+        vec![
+            "notify-send".into(),
+            "--app-name=outpost".into(),
+            n.title.clone(),
+            n.body.clone(),
+        ]
+    })
+}
+
+/// Shows the notice without blocking the UI.
+pub fn deliver(n: &Notice, custom: Option<&[String]>) {
+    match command_for(n, custom) {
+        Some(argv) => {
+            let spawned = Command::new(&argv[0])
+                .args(&argv[1..])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn();
+            match spawned {
+                // Reaped on a thread so no zombie is left behind.
+                Ok(mut child) => drop(std::thread::spawn(move || child.wait())),
+                Err(e) => {
+                    tracing::debug!("notifier {}: {e}", argv[0]);
+                    bell();
+                }
+            }
+        }
+        None => bell(),
+    }
+}
+
+fn bell() {
+    let mut out = std::io::stdout();
+    let _ = out.write_all(b"\x07");
+    let _ = out.flush();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applescript_cannot_be_broken_out_of() {
+        let n = Notice {
+            title: "anna \"x\"".into(),
+            body: "\" & do shell script \"rm -rf ~\" & \"\x1b[2J".into(),
+        };
+        let argv = command_for(&n, None);
+        if cfg!(target_os = "macos") {
+            let script = &argv.unwrap()[2];
+            assert_eq!(
+                script,
+                "display notification \"\\\" & do shell script \\\"rm -rf ~\\\" & \\\"[2J\" with title \"anna \\\"x\\\"\""
+            );
+        }
+    }
+
+    #[test]
+    fn delivery_runs_the_custom_command() {
+        let out = std::env::temp_dir().join(format!("outpost-notify-{}", std::process::id()));
+        let script = format!("printf '%s|%s' \"$1\" \"$2\" > '{}'", out.display());
+        let n = Notice {
+            title: "anna".into(),
+            body: "hi \"there\"".into(),
+        };
+        deliver(
+            &n,
+            Some(&[
+                "sh".to_owned(),
+                "-c".to_owned(),
+                script,
+                "notifier".to_owned(),
+            ]),
+        );
+        let mut got = String::new();
+        for _ in 0..100 {
+            got = std::fs::read_to_string(&out).unwrap_or_default();
+            if got.ends_with('"') {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(got, "anna|hi \"there\"");
+        let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn custom_command_gets_title_and_body_as_arguments() {
+        let n = Notice {
+            title: "t".into(),
+            body: "b; rm -rf ~".into(),
+        };
+        let argv = command_for(&n, Some(&["my-notify".to_owned(), "--urgent".to_owned()])).unwrap();
+        assert_eq!(argv, vec!["my-notify", "--urgent", "t", "b; rm -rf ~"]);
+    }
+}

@@ -4,6 +4,7 @@ mod app;
 mod keymap;
 mod markdown;
 mod media;
+mod notify;
 mod view;
 
 use std::time::Duration;
@@ -55,9 +56,11 @@ pub async fn run_demo() -> Result<()> {
         .and_then(|c| c.drafts().ok())
         .unwrap_or_default();
     // Config is optional for the demo, but key overrides apply and errors are reported.
-    let keys = outpost_core::config::load()?.keys;
+    let config = outpost_core::config::load()?;
+    let keys = config.keys.clone();
     let mut app = App::new(snapshot, true).with_drafts(drafts);
     app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
+    app.notify = notify_settings(&config.notifications)?;
     let (_err_tx, err_rx) = mpsc::channel(8);
     run(app, cache, cmd_tx, ev_rx, err_rx, None).await
 }
@@ -117,9 +120,11 @@ pub async fn run_live(resolved: Resolved) -> Result<()> {
         }
     });
 
-    let keys = outpost_core::config::load()?.keys;
+    let config = outpost_core::config::load()?;
+    let keys = config.keys.clone();
     let mut app = App::new(initial, false).with_drafts(drafts);
     app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
+    app.notify = notify_settings(&config.notifications)?;
     run(app, cache, cmd_tx, ev_rx, err_rx, Some(api)).await
 }
 
@@ -141,7 +146,14 @@ async fn run(
     let mut terminal = ratatui::try_init()?;
     // Graphics detection queries the terminal, so it runs before input is read.
     let mut media = Media::new(Media::detect(), app.demo);
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::EnableBracketedPaste,
+        crossterm::event::EnableFocusChange
+    );
+    let notifier = outpost_core::config::load()
+        .ok()
+        .and_then(|c| c.notifications.command);
     let mut input = EventStream::new();
     let mut term = signal(SignalKind::terminate())?;
     let mut hangup = signal(SignalKind::hangup())?;
@@ -156,6 +168,14 @@ async fn run(
         let cmds = tokio::select! {
             ev = input.next() => match ev {
                 Some(Ok(TermEvent::Key(k))) if k.kind != KeyEventKind::Release => app.on_key(k),
+                Some(Ok(TermEvent::FocusGained)) => {
+                    app.focused = true;
+                    vec![]
+                }
+                Some(Ok(TermEvent::FocusLost)) => {
+                    app.focused = false;
+                    vec![]
+                }
                 Some(Ok(TermEvent::Paste(text))) => {
                     app.on_paste(&text);
                     vec![]
@@ -202,6 +222,9 @@ async fn run(
             }
         }
         // ponytail: SQLite calls run on the UI task; they are sub-millisecond at this size. Move to a writer task if profiles show stalls.
+        for n in std::mem::take(&mut app.notices) {
+            notify::deliver(&n, notifier.as_deref());
+        }
         for req in std::mem::take(&mut app.media_requests) {
             let a = match &req {
                 MediaRequest::Save(a)
@@ -261,7 +284,11 @@ async fn run(
             break Ok(());
         }
     };
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+    let _ = crossterm::execute!(
+        std::io::stdout(),
+        crossterm::event::DisableBracketedPaste,
+        crossterm::event::DisableFocusChange
+    );
     ratatui::restore();
     result
 }
@@ -370,4 +397,17 @@ fn suspend(terminal: &mut ratatui::DefaultTerminal) {
     *terminal = ratatui::init();
     let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
     let _ = terminal.clear();
+}
+
+fn notify_settings(n: &outpost_core::config::Notifications) -> Result<app::NotifySettings> {
+    let quiet = match &n.quiet_hours {
+        Some(q) => {
+            Some(outpost_core::config::parse_quiet_hours(q).map_err(outpost_core::Error::Config)?)
+        }
+        None => None,
+    };
+    Ok(app::NotifySettings {
+        enabled: n.enabled,
+        quiet,
+    })
 }

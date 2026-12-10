@@ -107,6 +107,18 @@ use `outpost login --secret`, `OUTPOST_CLIENT_SECRET` or
 "q" = "none"           # unbind
 ```
 
+Notifications for mentions, direct messages, replies to your threads and
+tickets assigned to you go to Notification Center (macOS) or `notify-send`
+(Linux), or ring the terminal bell. `:dnd 1h` / `:dnd off` silences them and
+shows you as do not disturb.
+
+```toml
+[notifications]
+enabled = true
+quiet_hours = "22:00-08:00"
+# command = ["my-notifier", "--urgent"]   # gets title and body as arguments
+```
+
 Images use the terminal's graphics protocol (kitty, iTerm2, sixel) when
 available and half-block characters otherwise. `OUTPOST_IMAGES` overrides:
 `auto`, `kitty`, `sixel`, `iterm2`, `blocks`, `off`.

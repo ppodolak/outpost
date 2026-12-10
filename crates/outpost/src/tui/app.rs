@@ -62,6 +62,40 @@ pub struct Preview {
     pub scroll: usize,
 }
 
+#[derive(Debug, Clone)]
+pub struct NotifySettings {
+    pub enabled: bool,
+    /// Minutes since midnight, local time; may wrap midnight.
+    pub quiet: Option<(u32, u32)>,
+}
+
+impl Default for NotifySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            quiet: None,
+        }
+    }
+}
+
+fn now_secs() -> i64 {
+    jiff::Timestamp::now().as_second()
+}
+
+fn in_quiet_hours(window: (u32, u32)) -> bool {
+    let t = jiff::ZonedDateTime::now();
+    quiet_at(t.hour() as u32 * 60 + t.minute() as u32, window)
+}
+
+/// Whether `minute` (since midnight) falls in a window that may wrap midnight.
+fn quiet_at(minute: u32, (start, end): (u32, u32)) -> bool {
+    if start <= end {
+        minute >= start && minute < end
+    } else {
+        minute >= start || minute < end
+    }
+}
+
 /// A Desk reply or note being written in `$EDITOR`.
 #[derive(Debug, Clone)]
 pub struct DeskCompose {
@@ -160,6 +194,16 @@ pub struct App {
     /// Tag names ticked in the picker.
     pub tag_marks: Vec<String>,
     typing_sent: Option<Instant>,
+    /// Desktop notifications waiting for the run loop.
+    pub notices: Vec<super::notify::Notice>,
+    pub notify: NotifySettings,
+    /// Whether the terminal window has focus (focus events, ADR-0013).
+    pub focused: bool,
+    /// Do not disturb until this Unix time.
+    pub dnd_until: Option<i64>,
+    last_notice: BTreeMap<String, Instant>,
+    /// Tickets the user just assigned to themselves: no "assigned to you" notice.
+    self_assigned: Vec<Id>,
 }
 
 impl App {
@@ -211,6 +255,12 @@ impl App {
             tag_sel: 0,
             tag_marks: Vec::new(),
             typing_sent: None,
+            notices: Vec::new(),
+            notify: NotifySettings::default(),
+            focused: true,
+            dnd_until: None,
+            last_notice: BTreeMap::new(),
+            self_assigned: Vec::new(),
         };
         app.sort_tickets();
         app.msg_sel = app.top_level().len().saturating_sub(1);
@@ -1027,6 +1077,7 @@ impl App {
                 }
             }
             (Some("pins"), _) => return self.apply(Action::ShowPins),
+            (Some("dnd"), arg) => return self.dnd(arg),
             (Some("e" | "edit"), None) if self.tab == Tab::Chat => {
                 if self.focus == Focus::Sidebar {
                     self.focus = Focus::Messages;
@@ -1042,6 +1093,39 @@ impl App {
             (Some(other), _) => return self.say(format!("unknown command `{other}`")),
         }
         vec![]
+    }
+
+    /// `:dnd` (1 h), `:dnd 30m`, `:dnd 2h`, `:dnd off`: silences notifications
+    /// and shows you as "do not disturb" to others.
+    fn dnd(&mut self, arg: Option<&str>) -> Vec<Command> {
+        if arg == Some("off") {
+            self.dnd_until = None;
+            self.say("do not disturb is off".into());
+            return vec![Command::SetPresence(Presence::Online)];
+        }
+        let minutes = match arg {
+            None => 60,
+            Some(a) => {
+                let (n, unit) =
+                    a.split_at(a.find(|c: char| !c.is_ascii_digit()).unwrap_or(a.len()));
+                match (n.parse::<i64>(), unit) {
+                    (Ok(n), "m" | "min" | "") if n > 0 => n,
+                    (Ok(n), "h") if n > 0 => n * 60,
+                    _ => return self.say(format!("`{a}`: use e.g. :dnd 30m, :dnd 2h or :dnd off")),
+                }
+            }
+        };
+        let until = now_secs() + minutes * 60;
+        self.dnd_until = Some(until);
+        let clock = jiff::Timestamp::from_second(until)
+            .map(|t| {
+                t.to_zoned_datetime(jiff::tz::TimeZone::system())
+                    .strftime("%H:%M")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        self.say(format!("do not disturb until {clock}"));
+        vec![Command::SetPresence(Presence::Dnd)]
     }
 
     fn say(&mut self, text: String) -> Vec<Command> {
@@ -1232,10 +1316,11 @@ impl App {
             }
             Action::TicketAssignMe => {
                 if self.tab == Tab::Desk
-                    && let Some(t) = self.selected_ticket()
+                    && let Some(id) = self.selected_ticket().map(|t| t.id.clone())
                 {
+                    self.self_assigned.push(id.clone());
                     return vec![Command::AssignTicket {
-                        ticket_id: t.id.clone(),
+                        ticket_id: id,
                         user_id: self.data.me.clone(),
                     }];
                 }
@@ -1747,6 +1832,18 @@ impl App {
                 }
             }
             Event::TicketUpdated(t) => {
+                let was_mine = self
+                    .data
+                    .tickets
+                    .iter()
+                    .find(|x| x.id == t.id)
+                    .is_some_and(|x| x.assignee.as_deref() == Some(self.data.me.as_str()));
+                let now_mine = t.assignee.as_deref() == Some(self.data.me.as_str());
+                if now_mine && !was_mine && !self.self_assigned.contains(&t.id) {
+                    let body = format!("{} — {}", t.subject, t.customer);
+                    self.notify_about(&t.id, "Assigned to you".into(), &body);
+                }
+                self.self_assigned.retain(|id| id != &t.id);
                 let selected = self.selected_ticket().map(|x| x.id.clone());
                 match self.data.tickets.iter_mut().find(|x| x.id == t.id) {
                     Some(slot) => *slot = t,
@@ -1766,7 +1863,63 @@ impl App {
         }
     }
 
+    /// Queues a desktop notification unless notifications are off, do not
+    /// disturb or quiet hours apply, or the same conversation notified in the
+    /// last 5 seconds.
+    fn notify_about(&mut self, key: &str, title: String, body: &str) {
+        let dnd = self.dnd_until.is_some_and(|u| u > now_secs());
+        if !self.notify.enabled || dnd || self.notify.quiet.is_some_and(in_quiet_hours) {
+            return;
+        }
+        if self
+            .last_notice
+            .get(key)
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        self.last_notice.insert(key.to_owned(), Instant::now());
+        let body: String = super::markdown::clean(body)
+            .replace('\n', " ")
+            .chars()
+            .take(200)
+            .collect();
+        self.notices.push(super::notify::Notice { title, body });
+    }
+
     fn message_created(&mut self, m: Message) {
+        if m.author_id != self.data.me {
+            let me_tag = format!("@{}", self.user_name(&self.data.me));
+            let channel = self
+                .data
+                .channels
+                .iter()
+                .find(|c| c.id == m.channel_id)
+                .cloned();
+            let direct = channel
+                .as_ref()
+                .is_some_and(|c| c.kind == ChannelKind::Direct);
+            let reply_to_me = m.thread_root.as_ref().is_some_and(|r| {
+                self.data
+                    .messages
+                    .get(&m.channel_id)
+                    .and_then(|l| l.iter().find(|x| &x.id == r))
+                    .is_some_and(|root| root.author_id == self.data.me)
+            });
+            let visible = self.focused
+                && self.tab == Tab::Chat
+                && self.current_channel().is_some_and(|c| c.id == m.channel_id);
+            if (direct || reply_to_me || m.text.contains(&me_tag)) && !visible {
+                let who = self.user_name(&m.author_id).to_owned();
+                let title = match (&channel, direct, reply_to_me) {
+                    (_, true, _) => who,
+                    (Some(c), _, true) => format!("{who} replied in #{}", c.name),
+                    (Some(c), _, _) => format!("{who} in #{}", c.name),
+                    (None, _, _) => who,
+                };
+                self.notify_about(&m.channel_id, title, &m.text);
+            }
+        }
         for bucket in [
             m.channel_id.clone(),
             typing_bucket(&m.channel_id, m.thread_root.as_deref()),
@@ -2352,6 +2505,91 @@ mod tests {
             messages: vec![],
         });
         assert_eq!(a.results.len(), 2);
+    }
+
+    fn incoming(a: &App, channel: &str, author: &str, text: &str) -> Message {
+        let mut m = a.data.messages["general"][0].clone();
+        m.id = format!("n-{text}");
+        m.channel_id = channel.into();
+        m.author_id = author.into();
+        m.text = text.into();
+        m.thread_root = None;
+        m
+    }
+
+    #[test]
+    fn notifications_for_mentions_dms_and_replies_only_when_not_seen() {
+        let mut a = app();
+        // A plain message in another channel: no notice.
+        a.on_event(Event::MessageCreated(incoming(
+            &a, "general", "tom", "lunch?",
+        )));
+        assert!(a.notices.is_empty());
+        // A mention elsewhere: notice.
+        a.on_event(Event::MessageCreated(incoming(
+            &a,
+            "general",
+            "tom",
+            "@you lunch?",
+        )));
+        assert_eq!(a.notices.last().unwrap().title, "tom in #general");
+        // A DM while looking at it with the window focused: none; unfocused: yes.
+        let i = a
+            .data
+            .channels
+            .iter()
+            .position(|c| c.id == "dm-anna")
+            .unwrap();
+        a.apply(Action::OpenChannel(i));
+        a.notices.clear();
+        a.on_event(Event::MessageCreated(incoming(
+            &a, "dm-anna", "anna", "seen",
+        )));
+        assert!(a.notices.is_empty());
+        a.focused = false;
+        a.on_event(Event::MessageCreated(incoming(
+            &a, "dm-anna", "anna", "away?",
+        )));
+        assert_eq!(a.notices.len(), 1);
+        // A second notice for the same conversation within 5 s is coalesced.
+        a.on_event(Event::MessageCreated(incoming(
+            &a, "dm-anna", "anna", "hello?",
+        )));
+        assert_eq!(a.notices.len(), 1);
+    }
+
+    #[test]
+    fn do_not_disturb_and_quiet_hours_silence_notices() {
+        let mut a = app();
+        let cmds = a.run_command("dnd 30m");
+        assert_eq!(cmds, vec![Command::SetPresence(Presence::Dnd)]);
+        a.on_event(Event::MessageCreated(incoming(
+            &a, "general", "tom", "@you now",
+        )));
+        assert!(a.notices.is_empty());
+        assert_eq!(
+            a.run_command("dnd off"),
+            vec![Command::SetPresence(Presence::Online)]
+        );
+        // 22:00-08:00 wraps midnight.
+        assert!(quiet_at(23 * 60, (22 * 60, 8 * 60)) && quiet_at(7 * 60, (22 * 60, 8 * 60)));
+        assert!(!quiet_at(12 * 60, (22 * 60, 8 * 60)));
+        assert!(quiet_at(13 * 60, (12 * 60, 14 * 60)) && !quiet_at(14 * 60, (12 * 60, 14 * 60)));
+    }
+
+    #[test]
+    fn assignment_by_someone_else_notifies() {
+        let mut a = app();
+        let mut t = a
+            .data
+            .tickets
+            .iter()
+            .find(|t| t.assignee.is_none())
+            .unwrap()
+            .clone();
+        t.assignee = Some("me".into());
+        a.on_event(Event::TicketUpdated(t));
+        assert_eq!(a.notices.last().unwrap().title, "Assigned to you");
     }
 
     #[test]

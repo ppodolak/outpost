@@ -235,6 +235,13 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
         Span::styled(dot, dot_style),
         Span::raw(format!(" {} ", me.map(|u| u.name.as_str()).unwrap_or("?"))),
     ];
+    if let Some(until) = app.dnd_until.filter(|u| *u > now()) {
+        let clock = local(until).strftime("%H:%M").to_string();
+        right.push(Span::styled(
+            format!(" ⊘ DND until {clock} "),
+            fg(Color::Red),
+        ));
+    }
     if app.demo {
         right.push(Span::styled(
             " DEMO ",

@@ -172,7 +172,7 @@ Prod settings (P3), CHANGELOG, tag `v1.0.0`.
 | Order | Milestone | Why this order |
 |---|---|---|
 | P1 | Fuzzy switcher + hotlist | Biggest daily-speed win, no new dependencies on backend |
-| P2 | Desktop notifications + DND/quiet hours | Makes outpost viable as the only chat client |
+| P2 | Desktop notifications + DND/quiet hours | **Done (2026-12-10):** mentions, DMs, replies to your threads, assignments; not while the conversation is on screen in a focused window; 5 s per-conversation coalescing; `:dnd`, quiet hours, custom notifier command |
 | P3 | `outpost watch` NDJSON + scripting hooks | Reuses the core bus; unlocks automation |
 | P4 | Themes | Small, cosmetic |
 | P5 | Custom emoji images, clipboard image paste | Inline images moved into M3 (ADR-0015) |
