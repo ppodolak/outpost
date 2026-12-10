@@ -326,6 +326,13 @@ async fn debug_token(r: &Resolved) -> Result<()> {
     let tokens = creds::load_tokens(&r.name)
         .await?
         .ok_or_else(|| Error::not_signed_in(&r.name))?;
+    if tokens.access_token.split('.').count() == 5
+        && r.profile.login == outpost_core::config::LoginMethod::Handoff
+    {
+        return Err(Error::Config(
+            "this is a token from the old direct sign-in; run `outpost login` in a terminal".into(),
+        ));
+    }
     if tokens.access_token.split('.').count() == 5 {
         return Err(Error::Config(
             "the access token is encrypted (JWE): the authentik provider has an Encryption Key set. \

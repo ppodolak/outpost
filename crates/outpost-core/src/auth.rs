@@ -645,6 +645,13 @@ pub async fn access_token(
         .await?
         .ok_or_else(|| Error::not_signed_in(name))?;
     // An encrypted token (JWE, 5 parts) can never pass Inbox's signature check; say why.
+    if tokens.access_token.split('.').count() == 5
+        && resolved.profile.login == crate::config::LoginMethod::Handoff
+    {
+        return Err(Error::NotSignedIn(format!(
+            "profile `{name}` still holds a token from the old direct sign-in; run `outpost login` (in a terminal)"
+        )));
+    }
     if tokens.access_token.split('.').count() == 5 {
         return Err(Error::NotSignedIn(format!(
             "profile `{name}`: authentik issued an encrypted access token (JWE), which Inbox cannot verify; \
