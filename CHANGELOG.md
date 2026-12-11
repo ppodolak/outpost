@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.3 — 2026-12-11
 
 - GIFs from Inbox's GIF picker now show and play. They live in a message's
   HTML rather than as attachments; outpost reads them from there, and fetches
