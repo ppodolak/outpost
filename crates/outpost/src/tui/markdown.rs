@@ -591,8 +591,84 @@ pub fn render_email(body: &str, width: usize) -> Vec<Line<'static>> {
     out
 }
 
+/// HTML with inline colours (an incoming webhook's template, e.g.
+/// `<span style="color:#e11d48">FIRING</span>`) as terminal lines: colours,
+/// bold, italics, code and links kept. `NO_COLOR` drops the colours.
+pub fn render_rich_html(html: &str, width: usize) -> Vec<Line<'static>> {
+    use html2text::render::RichAnnotation as A;
+    let width = width.max(10);
+    let Ok(lines) = html2text::config::rich()
+        .use_doc_css()
+        .lines_from_read(html.as_bytes(), width)
+    else {
+        return vec![Line::raw(clean(
+            &html2text::from_read(html.as_bytes(), width).unwrap_or_default(),
+        ))];
+    };
+    let colours = !super::view::no_color();
+    let rgb = |c: &html2text::Colour| Color::Rgb(c.r, c.g, c.b);
+    let mut out: Vec<Line<'static>> = lines
+        .iter()
+        .map(|line| {
+            Line::from(
+                line.tagged_strings()
+                    .map(|ts| {
+                        let mut style = Style::new();
+                        for a in &ts.tag {
+                            style = match a {
+                                A::Strong => style.add_modifier(Modifier::BOLD),
+                                A::Emphasis => style.add_modifier(Modifier::ITALIC),
+                                A::Strikeout => style.add_modifier(Modifier::CROSSED_OUT),
+                                A::Code | A::Preformat(_) => style.patch(fg(Color::Magenta)),
+                                A::Link(_) => style.add_modifier(Modifier::UNDERLINED),
+                                A::Colour(c) if colours => style.fg(rgb(c)),
+                                A::BgColour(c) if colours => style.bg(rgb(c)),
+                                _ => style,
+                            };
+                        }
+                        // The text is ours to show, never terminal control codes.
+                        Span::styled(clean(&ts.s), style)
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
+    while out.last().is_some_and(|l| l.width() == 0) {
+        out.pop();
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn webhook_html_keeps_its_colours() {
+        let html = r#"<p><strong>Grafana</strong> alert: <span style="color:#e11d48">FIRING</span></p><p style="background-color:#fef3c7">CPU 97%</p>"#;
+        let lines = render_rich_html(html, 60);
+        let spans: Vec<_> = lines.iter().flat_map(|l| l.spans.iter()).collect();
+        let firing = spans
+            .iter()
+            .find(|s| s.content.contains("FIRING"))
+            .expect("text kept");
+        assert_eq!(
+            firing.style.fg,
+            Some(Color::Rgb(0xe1, 0x1d, 0x48)),
+            "{lines:?}"
+        );
+        let grafana = spans
+            .iter()
+            .find(|s| s.content.contains("Grafana"))
+            .unwrap();
+        assert!(grafana.style.add_modifier.contains(Modifier::BOLD));
+        let cpu = spans.iter().find(|s| s.content.contains("CPU")).unwrap();
+        assert_eq!(
+            cpu.style.bg,
+            Some(Color::Rgb(0xfe, 0xf3, 0xc7)),
+            "{lines:?}"
+        );
+    }
+
     use super::*;
 
     fn text(lines: &[Line]) -> Vec<String> {

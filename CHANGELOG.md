@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Messages from integrations (incoming webhook templates, e.g. alerts) keep
+  their HTML styling: text and background colours from `style`, bold,
+  italics, code and links, in true colour. `NO_COLOR` turns colours off.
+
 ## 0.5.0 — 2026-12-11
 
 - Notifications follow your Inbox settings per conversation: muted

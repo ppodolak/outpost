@@ -20,6 +20,8 @@ serde_json.workspace = true
 clap = { version = "4", features = ["derive"] }
 futures-util = "0.3.34"
 unicode-width = "0.2.3"
+# Webhook messages: their HTML with inline colours (`style`), as terminal text.
+html2text = { version = "0.17.4", features = ["css"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "layout-cache", "underline-color"] }
 crossterm = { version = "0.29.0", features = ["event-stream"] }
 jiff = "1.1.1"

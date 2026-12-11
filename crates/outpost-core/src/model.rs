@@ -133,6 +133,10 @@ pub struct Message {
     /// A Jira ticket drafted from this message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ticket_draft: Option<TicketDraft>,
+    /// The HTML of a message posted by an integration (an incoming webhook's
+    /// template), drawn with its colours instead of the plain text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rich_html: Option<String>,
     /// The author @mentioned you (or @all). Known from live events only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mentions_me: bool,

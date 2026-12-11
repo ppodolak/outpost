@@ -217,6 +217,7 @@ pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
         link: link_preview(&m["linkPreview"]),
         blocks: ui_blocks(&m["uiBlocks"]),
         ticket_draft: ticket_draft(&m["ticketDraft"]),
+        rich_html: (m["type"] == "Webhook").then(|| opt(&m["html"])).flatten(),
         mentions_me: false,
     }
 }
@@ -646,6 +647,9 @@ pub fn decode(
                         link: link_preview(&msg["linkPreview"]),
                         blocks: ui_blocks(&msg["uiBlocks"]),
                         ticket_draft: ticket_draft(&msg["ticketDraft"]),
+                        rich_html: (msg["type"] == "Webhook")
+                            .then(|| opt(&msg["html"]))
+                            .flatten(),
                         mentions_me: mentions_me && action == "CreateMessage",
                     };
                     if m.id.is_empty() {

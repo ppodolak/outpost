@@ -53,6 +53,7 @@ fn msg(id: &str, channel: &str, author: &str, at: i64, text: &str) -> Message {
         link: None,
         blocks: vec![],
         ticket_draft: None,
+        rich_html: None,
         mentions_me: false,
     }
 }
@@ -176,6 +177,18 @@ pub fn snapshot(now: i64) -> Snapshot {
         description: Some("What to check when clients reconnect in waves, and how backoff with jitter spreads them out.".into()),
         site: Some("Team wiki".into()),
     });
+    // An integration's message (incoming webhook template), with its colours.
+    let mut alert = msg(
+        "b3w",
+        "backend",
+        "bot",
+        now - 2 * 3600,
+        "Grafana alert: API latency FIRING",
+    );
+    alert.rich_html = Some(
+        r#"<p><strong>Grafana</strong> · <span style="color:#e11d48"><strong>FIRING</strong></span> API latency p95</p><p><span style="color:#64748b">value</span> <strong>1.8 s</strong> <span style="color:#64748b">threshold</span> 1 s</p><p><span style="color:#16a34a">✔ resolved 14:05</span></p>"#.into(),
+    );
+    backend.push(alert);
     // A Jira ticket drafted from a message, waiting for review.
     if let Some(b) = backend.iter_mut().find(|m| m.id == "b5") {
         b.ticket_draft = Some(TicketDraft {
@@ -196,7 +209,9 @@ pub fn snapshot(now: i64) -> Snapshot {
         people: vec![],
         actor: true,
     });
-    backend.insert(5, joined);
+    backend.push(joined);
+    // In time order, whatever was added where.
+    backend.sort_by_key(|m| m.at);
     let mut r1 = msg("b4r1", "backend", "piotr", now - 40 * min, "which doc?");
     r1.thread_root = Some("b4".into());
     let mut r2 = msg(

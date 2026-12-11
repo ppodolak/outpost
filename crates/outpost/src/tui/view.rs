@@ -34,7 +34,7 @@ const AUTHOR_COLORS: [Color; 6] = [
 ];
 const ACCENT: Color = Color::Cyan;
 
-fn no_color() -> bool {
+pub(crate) fn no_color() -> bool {
     static NO: OnceLock<bool> = OnceLock::new();
     *NO.get_or_init(|| std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty()))
 }
@@ -623,7 +623,12 @@ fn message_lines(
                 },
             ]));
         }
-        for mut line in markdown::render(&m.text, body_w, &me_tag) {
+        // An integration's message: its template's HTML, colours and all.
+        let body = match &m.rich_html {
+            Some(html) => markdown::render_rich_html(html, body_w),
+            None => markdown::render(&m.text, body_w, &me_tag),
+        };
+        for mut line in body {
             line.spans.insert(0, Span::raw("  "));
             lines.push(line);
         }
