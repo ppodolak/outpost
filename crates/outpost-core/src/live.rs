@@ -729,7 +729,7 @@ impl Live {
         };
         // Optional too: without it `:name:` simply stays text.
         let custom_emoji = self.custom_emoji().await;
-        // ponytail: Activity starts empty live and fills from socket events; add a mentions query when the API has one.
+        // Activity: `run` fills it from unread DMs and mentions (unread_activity), then from socket events.
         self.state = Snapshot {
             me,
             users,
