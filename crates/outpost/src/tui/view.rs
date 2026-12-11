@@ -178,6 +178,7 @@ fn pad(s: &str, width: usize) -> String {
 }
 
 pub fn draw(f: &mut Frame, app: &App, media: &mut Media) {
+    media.clickable.clear();
     let [top, body, status] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
@@ -643,7 +644,14 @@ fn message_lines(
                     ),
                     fg(ACCENT),
                 ),
-                Span::styled(format!(" · {}", human_size(a.size)), dim()),
+                Span::styled(
+                    if a.size > 0 {
+                        format!(" · {}", human_size(a.size))
+                    } else {
+                        String::new()
+                    },
+                    dim(),
+                ),
                 Span::styled(
                     if a.mime == "image/gif" {
                         " · GIF ▶"
@@ -803,6 +811,7 @@ fn render_bottom_anchored(
             width: THUMB_COLS.min(area.width.saturating_sub(4)),
             height: THUMB_ROWS,
         };
+        media.clickable.push((rect, a.clone()));
         match media.thumb(a) {
             Some(state) => f.render_stateful_widget(StatefulImage::default(), rect, state),
             None => f.render_widget(Line::styled("image unavailable · o to open", dim()), rect),
@@ -1449,7 +1458,14 @@ fn draw_attach(f: &mut Frame, app: &App, body: Rect) {
                     fg(ACCENT).add_modifier(Modifier::BOLD),
                 ),
                 Span::raw(clean(&a.name)),
-                Span::styled(format!(" · {}", human_size(a.size)), dim()),
+                Span::styled(
+                    if a.size > 0 {
+                        format!(" · {}", human_size(a.size))
+                    } else {
+                        String::new()
+                    },
+                    dim(),
+                ),
             ]);
             if i == app.attach_sel {
                 l = l.style(Style::new().add_modifier(Modifier::REVERSED));

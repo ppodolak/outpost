@@ -134,6 +134,61 @@ pub fn reactions(list: &Value, me: &str) -> Vec<Reaction> {
         .collect()
 }
 
+/// Images placed in a message's HTML rather than attached (GIFs from the
+/// picker: `<img src="https://…">`), as attachments that show inline.
+/// Only `https` addresses; the id is a hash, so it is a safe file name.
+pub fn html_images(html: &str) -> Vec<Attachment> {
+    use sha2::Digest;
+    let mut out: Vec<Attachment> = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("<img") {
+        rest = &rest[i + 4..];
+        let tag = &rest[..rest.find('>').unwrap_or(rest.len())];
+        let Some(src) = tag.split_once("src=").map(|(_, v)| v) else {
+            continue;
+        };
+        let quote = src.chars().next().unwrap_or(' ');
+        let src = match quote {
+            '"' | '\'' => src[1..].split(quote).next().unwrap_or(""),
+            _ => src.split(char::is_whitespace).next().unwrap_or(""),
+        };
+        let src = src.replace("&amp;", "&");
+        if !src.starts_with("https://")
+            || out.iter().any(|a| a.url.as_deref() == Some(src.as_str()))
+        {
+            continue;
+        }
+        let file = src
+            .split(['?', '#'])
+            .next()
+            .unwrap_or("")
+            .rsplit('/')
+            .next()
+            .unwrap_or("")
+            .to_owned();
+        let lower = file.to_ascii_lowercase();
+        let mime = if lower.ends_with(".gif") || !lower.contains('.') {
+            "image/gif"
+        } else {
+            mime_for(&lower)
+        };
+        let hash = sha2::Sha256::digest(src.as_bytes());
+        let id: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+        out.push(Attachment {
+            id: format!("embed-{id}"),
+            name: if mime == "image/gif" {
+                "GIF".into()
+            } else {
+                file
+            },
+            size: 0,
+            mime: mime.into(),
+            url: Some(src),
+        });
+    }
+    out
+}
+
 /// GraphQL `Message` → model. `channel_id` is the conversation it belongs to.
 pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
     let text = opt(&m["content"])
@@ -151,6 +206,7 @@ pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
             .into_iter()
             .flatten()
             .map(attachment)
+            .chain(opt(&m["html"]).map(|h| html_images(&h)).unwrap_or_default())
             .collect(),
         reply_count: m["threadMeta"]["replyCount"].as_u64().unwrap_or(0) as u32,
         thread_root: opt(&m["threadId"]).filter(|t| t != &s(&m["_id"])),
@@ -528,6 +584,11 @@ pub fn decode(
                             .into_iter()
                             .flatten()
                             .map(attachment)
+                            .chain(
+                                opt(&msg["html"])
+                                    .map(|h| html_images(&h))
+                                    .unwrap_or_default(),
+                            )
                             .collect(),
                         reply_count: msg["threadReplyCount"].as_u64().unwrap_or(0) as u32,
                         thread_root: None,
@@ -2168,6 +2229,23 @@ mod tests {
         assert!(
             matches!(&linked[..], [Decoded::Event(Event::MessageCreated(m))] if m.link.as_ref().is_some_and(|l| l.title.as_deref() == Some("X")))
         );
+
+        // GIFs from the picker live in the HTML as <img>; they become inline attachments.
+        let gifs = html_images(
+            r#"hi <img src="https://static.klipy.com/ii/abc/party.gif" alt="gif" /><img src='http://x/y.gif'><img src="https://static.klipy.com/ii/abc/party.gif">"#,
+        );
+        assert_eq!(gifs.len(), 1, "https only, no duplicates");
+        assert_eq!(
+            (gifs[0].mime.as_str(), gifs[0].name.as_str()),
+            ("image/gif", "GIF")
+        );
+        assert!(gifs[0].id.starts_with("embed-") && gifs[0].id.len() == 6 + 16);
+        let m = message(
+            &json!({"_id": "g1", "userId": "u", "content": "look", "html": "look<img src=\"https://static.klipy.com/a.gif\">"}),
+            "c1",
+            "me",
+        );
+        assert_eq!(m.attachments.len(), 1);
 
         // Errors read as what to do, with the right exit code.
         assert!(

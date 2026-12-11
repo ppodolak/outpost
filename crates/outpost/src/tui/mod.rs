@@ -173,12 +173,10 @@ async fn run(
     let mut terminal = ratatui::try_init()?;
     // Graphics detection queries the terminal, so it runs before input is read.
     let mut media = Media::new(Media::detect(), app.demo);
-    let _ = crossterm::execute!(
-        std::io::stdout(),
-        crossterm::event::EnableBracketedPaste,
-        crossterm::event::EnableFocusChange
-    );
     let config = outpost_core::config::load().unwrap_or_default();
+    MOUSE.store(config.ui.mouse, std::sync::atomic::Ordering::Relaxed);
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableFocusChange);
+    input_modes(true);
     let notifier = config.notifications.command.clone();
     let hooks = crate::events::Hooks::new(crate::events::load_hooks(&config.hooks).unwrap_or_else(
         |e| {
@@ -207,6 +205,24 @@ async fn run(
                 Some(Ok(TermEvent::FocusLost)) => {
                     app.focused = false;
                     vec![]
+                }
+                Some(Ok(TermEvent::Mouse(m))) => {
+                    use crossterm::event::{MouseButton, MouseEventKind};
+                    match m.kind {
+                        // A click on an image opens it full size; in the viewer, a click closes it.
+                        MouseEventKind::Down(MouseButton::Left) if app.mode == Mode::Viewer => {
+                            app.on_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc))
+                        }
+                        MouseEventKind::Down(MouseButton::Left) => {
+                            if let Some(a) = media.image_at(m.column, m.row) {
+                                app.open_image(a);
+                            }
+                            vec![]
+                        }
+                        MouseEventKind::ScrollUp => app.on_scroll(true),
+                        MouseEventKind::ScrollDown => app.on_scroll(false),
+                        _ => vec![],
+                    }
                 }
                 Some(Ok(TermEvent::Paste(text))) => {
                     app.on_paste(&text);
@@ -363,11 +379,8 @@ async fn run(
             break Ok(());
         }
     };
-    let _ = crossterm::execute!(
-        std::io::stdout(),
-        crossterm::event::DisableBracketedPaste,
-        crossterm::event::DisableFocusChange
-    );
+    input_modes(false);
+    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableFocusChange);
     ratatui::restore();
     if let Some(profile) = app.switch_to.take() {
         // Restart on the other profile: credentials and cache are per profile already.
@@ -459,7 +472,7 @@ fn edit_in_editor(
         .unwrap_or_else(|_| if cfg!(windows) { "notepad" } else { "vi" }.into());
     let mut argv = editor.split_whitespace();
     let program = argv.next().unwrap_or("vi").to_owned();
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+    input_modes(false);
     ratatui::restore();
     // argv, not a shell: `code -w` works, shell syntax in $EDITOR does not.
     let status = std::process::Command::new(&program)
@@ -467,7 +480,7 @@ fn edit_in_editor(
         .arg(&path)
         .status();
     *terminal = ratatui::init();
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+    input_modes(true);
     let _ = terminal.clear();
     let result = match status {
         Ok(s) if s.success() => Some(std::fs::read_to_string(&path)?),
@@ -520,6 +533,24 @@ fn stop_signals() -> std::io::Result<StopSignals> {
     }
 }
 
+/// `[ui] mouse`: clicks and the wheel go to outpost (true) or stay the terminal's.
+static MOUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Bracketed paste (and the mouse, when enabled) on while outpost owns the
+/// screen; off for the editor, a suspend and at exit.
+fn input_modes(on: bool) {
+    use crossterm::event::{
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    };
+    let mouse = MOUSE.load(std::sync::atomic::Ordering::Relaxed);
+    let mut out = std::io::stdout();
+    let _ = match (on, mouse) {
+        (true, true) => crossterm::execute!(out, EnableBracketedPaste, EnableMouseCapture),
+        (true, false) => crossterm::execute!(out, EnableBracketedPaste),
+        (false, _) => crossterm::execute!(out, DisableBracketedPaste, DisableMouseCapture),
+    };
+}
+
 /// ctrl-z: give the terminal back, stop until `fg`, then take it again.
 /// Windows has no job control, so there it only says so.
 #[cfg(not(unix))]
@@ -528,14 +559,14 @@ fn suspend(_terminal: &mut ratatui::DefaultTerminal) {}
 /// ctrl-z: give the terminal back, stop until `fg`, then take it again.
 #[cfg(unix)]
 fn suspend(terminal: &mut ratatui::DefaultTerminal) {
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::DisableBracketedPaste);
+    input_modes(false);
     ratatui::restore();
     // POSIX job control: stop ourselves; `kill` returns once the shell sends SIGCONT.
     let _ = std::process::Command::new("kill")
         .args(["-TSTP", &std::process::id().to_string()])
         .status();
     *terminal = ratatui::init();
-    let _ = crossterm::execute!(std::io::stdout(), crossterm::event::EnableBracketedPaste);
+    input_modes(true);
     let _ = terminal.clear();
 }
 

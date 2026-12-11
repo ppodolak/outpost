@@ -156,6 +156,8 @@ pub struct Media {
     /// Live downloads: images the UI wants and the disk cache lacks.
     wanted: Vec<Attachment>,
     inflight: std::collections::HashSet<String>,
+    /// Where each thumbnail was drawn this frame, for mouse clicks.
+    pub clickable: Vec<(ratatui::layout::Rect, Attachment)>,
 }
 
 /// An inline image; GIFs keep playing while they are on screen.
@@ -195,6 +197,15 @@ fn runs_when_opened(path: &std::path::Path) -> bool {
         .is_some_and(|e| RUNS.contains(&e.to_ascii_lowercase().as_str()))
 }
 
+/// `api.example.com` from `https://api.example.com:443/x?y`, lowercased.
+fn host_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = host.split(':').next()?;
+    (!host.is_empty()).then(|| host.to_ascii_lowercase())
+}
+
 /// Where a downloaded attachment is kept (ADR-0015 disk cache).
 pub fn cached_path(a: &Attachment) -> PathBuf {
     paths::cache_dir().join("media").join(safe_file_name(&a.id))
@@ -212,9 +223,16 @@ pub async fn download(api: &outpost_core::graphql::Api, a: &Attachment) -> Resul
     } else {
         format!("{base}/{}", url.trim_start_matches('/'))
     };
-    let cred = api.credential(false).await?;
-    let resp = cred
-        .apply(api.http().get(&url))
+    // Only Inbox's own files get the session; a GIF from a picker service
+    // (an address outside Inbox) is fetched without it.
+    let own = host_of(&url).is_some() && host_of(&url) == host_of(base);
+    let req = api.http().get(&url);
+    let req = if own {
+        api.credential(false).await?.apply(req)
+    } else {
+        req
+    };
+    let resp = req
         .send()
         .await?
         .error_for_status()
@@ -254,6 +272,7 @@ impl Media {
             viewer: None,
             wanted: Vec::new(),
             inflight: std::collections::HashSet::new(),
+            clickable: Vec::new(),
         }
     }
 
@@ -286,6 +305,14 @@ impl Media {
             _ => {}
         }
         Some(picker)
+    }
+
+    /// The image drawn at a terminal cell, if any.
+    pub fn image_at(&self, column: u16, row: u16) -> Option<Attachment> {
+        self.clickable
+            .iter()
+            .find(|(r, _)| r.contains(ratatui::layout::Position { x: column, y: row }))
+            .map(|(_, a)| a.clone())
     }
 
     pub fn enabled(&self) -> bool {
@@ -718,5 +745,25 @@ mod protocol_tests {
         assert_eq!(protocol_by_name("iTerm.app"), Some(ProtocolType::Iterm2));
         assert_eq!(protocol_by_name("ghostty"), Some(ProtocolType::Kitty));
         assert_eq!(protocol_by_name("Apple_Terminal"), None);
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    #[test]
+    fn session_only_goes_to_inbox_itself() {
+        assert_eq!(
+            super::host_of("https://API.inbox.example/v1?x").as_deref(),
+            Some("api.inbox.example")
+        );
+        assert_eq!(
+            super::host_of("https://u:p@static.klipy.com:443/a.gif").as_deref(),
+            Some("static.klipy.com")
+        );
+        assert!(super::host_of("api.inbox.example/x").is_none());
+        assert_ne!(
+            super::host_of("https://static.klipy.com/a.gif"),
+            super::host_of("https://api.inbox.example")
+        );
     }
 }

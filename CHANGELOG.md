@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- GIFs from Inbox's GIF picker now show and play. They live in a message's
+  HTML rather than as attachments; outpost reads them from there, and fetches
+  them without your Inbox session, since they come from the GIF service.
+- Click an image or GIF to open it full size; click again (or esc) to close.
+  The mouse wheel moves through messages. `[ui] mouse = false` gives the
+  terminal back plain drag-to-select.
+
 ## 0.4.2 — 2026-12-11
 
 - Sharp images in terminals that don't answer outpost's graphics question

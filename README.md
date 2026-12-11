@@ -186,7 +186,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 | `+` · `:react :name:` | react |
 | `e` · `dd` · `p` | edit · delete (asks) · pin your message |
 | `m` · `:remind 2h` | remind me: `30m`, `2h`, `1d`, `tomorrow`, `14:30`, `done` |
-| `o` · `D` | open an attachment (image viewer, text preview) · save to Downloads |
+| `o` · `D` · click | open an attachment (image viewer, text preview) · save to Downloads · click an image to open it |
 | drop files | onto the terminal to attach them; `:paste-image` attaches the clipboard image |
 
 **Desk**

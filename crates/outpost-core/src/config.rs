@@ -59,6 +59,10 @@ pub struct Ui {
     /// Tell me when a newer outpost is out (checks GitHub at most once a day).
     #[serde(default = "yes")]
     pub update_check: bool,
+    /// Click images to open them, scroll with the wheel. Off gives the
+    /// terminal back plain drag-to-select.
+    #[serde(default = "yes")]
+    pub mouse: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -87,6 +91,7 @@ impl Default for Ui {
             theme: None,
             mark_read: MarkRead::default(),
             update_check: true,
+            mouse: true,
         }
     }
 }

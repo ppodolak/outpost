@@ -984,6 +984,19 @@ impl App {
         }
     }
 
+    /// A click on an image in the chat: open it full size.
+    pub fn open_image(&mut self, a: Attachment) {
+        self.act_on(a, AttachAction::Open);
+    }
+
+    /// The mouse wheel: through messages (or tickets, or the activity list).
+    pub fn on_scroll(&mut self, up: bool) -> Vec<Command> {
+        if self.mode != Mode::Normal {
+            return vec![];
+        }
+        self.apply(if up { Action::Up } else { Action::Down })
+    }
+
     fn act_on(&mut self, a: Attachment, action: AttachAction) {
         match action {
             AttachAction::Save => self.media_requests.push(MediaRequest::Save(a)),
