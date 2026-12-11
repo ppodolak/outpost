@@ -173,7 +173,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 |---|---|
 | `r` · `R` · `n` | reply · reply-all · internal note (in `$EDITOR`, then confirm) |
 | `F` · `N` | forward the last email · new email |
-| `c` `s` `O` `A` | close · snooze · reopen · assign to me |
+| `c` · `s` · `O` · `A` | close · snooze until… (`2h`, `tomorrow`, `14:30`) · reopen · assign to me |
 | `t` | tags |
 
 **Commands**
@@ -205,7 +205,7 @@ outpost desk read <id>
 outpost desk reply <id> "text" [--all] [--to …] [--cc …] [--bcc …] [--attach file]
 outpost desk note <id> "internal text"
 outpost desk tag <id> +billing -vip
-outpost desk set <id> --status closed --assign me
+outpost desk set <id> --status closed --assign me   # or --snooze tomorrow
 outpost desk forward <message-id> --to boss@acme.io --comment "FYI"   # API key
 outpost desk send --from support@acme.io --to jan@x.io --subject "Hi" "text"   # API key
 

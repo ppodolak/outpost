@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Snooze until a time: `s` asks (`2h`, `tomorrow`, `14:30`; Enter alone is
+  4 hours), `:snooze 2h`, `desk set --snooze tomorrow`.
+- Activity is filled at start with unread direct messages and mentions that
+  arrived while outpost was closed.
+- Mentions by user id now count as mentions in Activity and unread badges.
+- Your organisation's custom emoji update live when an admin changes them.
+- The status bar no longer overlaps long messages; "(1 line)".
+- Sign-in explains each step in the terminal and in the README.
+
 ## 0.2.0 — 2026-12-11
 
 - **Windows** (x86_64): a Windows build and PowerShell installer; credentials

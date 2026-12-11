@@ -2333,6 +2333,7 @@ impl App {
                     .ticket_sel
                     .min(self.visible_tickets().len().saturating_sub(1));
             }
+            Event::CustomEmojiUpdated(names) => self.data.custom_emoji = names,
             Event::ActivityAdded(a) => {
                 if a.kind == ActivityKind::Reminder {
                     let place = match &a.target {
@@ -2456,9 +2457,9 @@ impl App {
         let viewing =
             self.tab == Tab::Chat && self.current_channel().is_some_and(|c| c.id == m.channel_id);
         if !mine && !viewing {
-            let mentioned = m
-                .text
-                .contains(&format!("@{}", self.user_name(&self.data.me)));
+            let mentioned = m.mentions_me
+                || m.text
+                    .contains(&format!("@{}", self.user_name(&self.data.me)));
             if let Some(c) = self.data.channels.iter_mut().find(|c| c.id == m.channel_id) {
                 c.unread += 1;
                 let direct = c.kind == ChannelKind::Direct;

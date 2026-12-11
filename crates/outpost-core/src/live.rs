@@ -295,6 +295,8 @@ pub enum Decoded {
     /// A help desk conversation changed status, assignee or messages.
     RefreshTicket(Id),
     RefreshChannels,
+    /// An admin changed the organisation's emoji.
+    RefreshEmoji,
     Pinned {
         channel_id: Id,
         message_id: Id,
@@ -442,6 +444,7 @@ pub fn decode(
             })
             .collect(),
         "ChannelCreated" | "ChannelDeleted" => vec![Decoded::RefreshChannels],
+        "CustomEmojisUpdated" => vec![Decoded::RefreshEmoji],
         "MessagePinUpdated" => {
             let p = arg(0);
             vec![Decoded::Pinned {
@@ -478,6 +481,8 @@ pub fn decode(
 pub struct Live {
     api: Api,
     me: Id,
+    /// Your username: mentions in message text read `@username`.
+    me_username: String,
     chat_root: String,
     state: Snapshot,
     /// Stored help desk status per ticket; status changes need the previous one.
@@ -492,10 +497,12 @@ impl Live {
         let data = api.run::<ops::Me>(ops::me::Variables {}).await?;
         let profile = ok(&data, "profile")?;
         let me = s(&profile["_id"]);
+        let me_username = s(&profile["username"]);
         let chat_root = s(&profile["defaultChatChannelId"]);
         let mut live = Self {
             api,
             me,
+            me_username,
             chat_root,
             state: Snapshot::default(),
             stored_status: HashMap::new(),
@@ -503,6 +510,99 @@ impl Live {
         };
         let snap = live.load().await?;
         Ok((live, snap))
+    }
+
+    /// Activity for what arrived while outpost was closed: unread direct
+    /// messages and unread mentions of you, newest first. Inbox has no query
+    /// for this, so it reads the newest page of each such conversation.
+    pub async fn unread_activity(&self) -> Vec<Activity> {
+        let me_name = self
+            .state
+            .users
+            .get(&self.me)
+            .map(|u| u.name.clone())
+            .unwrap_or_default();
+        let tags: Vec<String> = [
+            me_name,
+            self.me_username.clone(),
+            "all".into(),
+            "here".into(),
+            "channel".into(),
+        ]
+        .into_iter()
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("@{t}"))
+        .collect();
+        let wanted: Vec<&Channel> = self
+            .state
+            .channels
+            .iter()
+            .filter(|c| c.mentions > 0 || (c.kind == ChannelKind::Direct && c.unread > 0))
+            .take(20)
+            .collect();
+        let mut out = Vec::new();
+        for c in wanted {
+            let Ok(page) = self.history(&c.id, None).await else {
+                continue;
+            };
+            let mut msgs: Vec<Message> = page.iter().map(|m| message(m, &c.id, &self.me)).collect();
+            msgs.sort_by_key(|m| m.at);
+            // The newest `unread` messages are the unread ones.
+            let unread = msgs.len().saturating_sub(c.unread as usize);
+            for m in msgs
+                .into_iter()
+                .skip(unread)
+                .filter(|m| m.author_id != self.me)
+            {
+                let direct = c.kind == ChannelKind::Direct;
+                if !direct && !tags.iter().any(|t| m.text.contains(t.as_str())) {
+                    continue;
+                }
+                out.push(Activity {
+                    kind: if direct {
+                        ActivityKind::Direct
+                    } else {
+                        ActivityKind::Mention
+                    },
+                    at: m.at,
+                    actor: self
+                        .state
+                        .users
+                        .get(&m.author_id)
+                        .map(|u| u.name.clone())
+                        .unwrap_or(m.author_id.clone()),
+                    summary: m.text.clone(),
+                    target: Target::Message {
+                        channel_id: c.id.clone(),
+                        message_id: m.id.clone(),
+                    },
+                    read: false,
+                });
+            }
+        }
+        out.sort_by_key(|a| std::cmp::Reverse(a.at));
+        out
+    }
+
+    /// The organisation's own emoji names; empty when they cannot be read.
+    async fn custom_emoji(&self) -> Vec<String> {
+        match self
+            .api
+            .run::<ops::CustomEmojis>(ops::custom_emojis::Variables {})
+            .await
+        {
+            Ok(d) => d["organization"]["customEmojis"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|e| s(&e["name"]))
+                .filter(|n| !n.is_empty())
+                .collect(),
+            Err(e) => {
+                tracing::warn!("custom emoji: {e}");
+                vec![]
+            }
+        }
     }
 
     async fn load(&mut self) -> Result<Snapshot> {
@@ -627,24 +727,8 @@ impl Live {
                 vec![]
             }
         };
-        // Optional too. ponytail: loaded at start only; CustomEmojisUpdated is ignored until a restart.
-        let custom_emoji: Vec<String> = match self
-            .api
-            .run::<ops::CustomEmojis>(ops::custom_emojis::Variables {})
-            .await
-        {
-            Ok(d) => d["organization"]["customEmojis"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|e| s(&e["name"]))
-                .filter(|n| !n.is_empty())
-                .collect(),
-            Err(e) => {
-                tracing::warn!("custom emoji: {e}");
-                vec![]
-            }
-        };
+        // Optional too: without it `:name:` simply stays text.
+        let custom_emoji = self.custom_emoji().await;
         // ponytail: Activity starts empty live and fills from socket events; add a mentions query when the API has one.
         self.state = Snapshot {
             me,
@@ -1381,6 +1465,11 @@ impl Live {
                 }
                 Ok(out)
             }
+            Decoded::RefreshEmoji => {
+                let names = self.custom_emoji().await;
+                self.state.custom_emoji = names.clone();
+                Ok(vec![Event::CustomEmojiUpdated(names)])
+            }
             Decoded::RefreshChannels => {
                 let channels = self.channels(&self.state.users, &HashMap::new()).await?;
                 self.state.channels = channels.clone();
@@ -1398,6 +1487,12 @@ impl Live {
         errors: mpsc::Sender<String>,
         mut store: Option<crate::cache::Cache>,
     ) {
+        // What arrived while closed, oldest first so the newest ends on top.
+        for a in self.unread_activity().await.into_iter().rev() {
+            if events.send(Event::ActivityAdded(a)).await.is_err() {
+                return;
+            }
+        }
         let (sock_tx, mut sock_rx) = mpsc::unbounded_channel::<(String, Vec<Value>)>();
         let (out_tx, mut out_rx) = mpsc::unbounded_channel::<(String, Value)>();
         self.socket_out = Some(out_tx);
@@ -1696,6 +1791,16 @@ mod tests {
                 fired: None,
                 ..
             }]
+        ));
+
+        assert!(matches!(
+            &decode(
+                "CustomEmojisUpdated",
+                &[json!({"organizationId": "o"})],
+                "me",
+                none
+            )[..],
+            [Decoded::RefreshEmoji]
         ));
 
         // Errors read as what to do, with the right exit code.

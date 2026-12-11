@@ -288,7 +288,10 @@ impl Cache {
                     .map_err(db)?;
                 Ok(())
             }
-            Event::Typing { .. } | Event::SearchResults { .. } => Ok(()),
+            // Emoji names are reloaded at start; nothing to keep.
+            Event::Typing { .. } | Event::SearchResults { .. } | Event::CustomEmojiUpdated(_) => {
+                Ok(())
+            }
             Event::MessageDeleted { message_id, .. } => {
                 self.conn
                     .execute("DELETE FROM messages WHERE id = ?1", [message_id])

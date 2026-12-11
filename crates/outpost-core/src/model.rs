@@ -266,6 +266,8 @@ pub enum Event {
     },
     TicketUpdated(Ticket),
     ActivityAdded(Activity),
+    /// The organisation's own emoji names changed.
+    CustomEmojiUpdated(Vec<String>),
 }
 
 /// Requests from the UI to a backend. Serializable so unsent ones can wait
