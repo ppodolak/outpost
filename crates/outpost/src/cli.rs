@@ -152,6 +152,9 @@ pub enum DeskCmd {
         /// open, snoozed or closed.
         #[arg(long)]
         status: Option<String>,
+        /// Snooze until: 30m, 2h, 1d, tomorrow (9:00) or 14:30. Implies --status snoozed.
+        #[arg(long)]
+        snooze: Option<String>,
         /// `me` or a user id.
         #[arg(long)]
         assign: Option<String>,
@@ -1072,13 +1075,30 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
             }
         }
         DeskCmd::Forward { .. } | DeskCmd::Send { .. } => unreachable!("handled above"),
-        DeskCmd::Set { id, status, assign } => {
+        DeskCmd::Set {
+            id,
+            status,
+            snooze,
+            assign,
+        } => {
             find(src.snap(), &id)?;
-            if status.is_none() && assign.is_none() {
+            if status.is_none() && snooze.is_none() && assign.is_none() {
                 return Err(Error::Config(
-                    "nothing to change; use --status and/or --assign".into(),
+                    "nothing to change; use --status, --snooze and/or --assign".into(),
                 ));
             }
+            let until = match &snooze {
+                Some(w) => Some(outpost_core::model::parse_when(w, now()).ok_or_else(|| {
+                    Error::Config(format!(
+                        "--snooze `{w}`: use 30m, 2h, 1d, tomorrow or 14:30"
+                    ))
+                })?),
+                None => None,
+            };
+            let status = match (status, until) {
+                (None, Some(_)) => Some("snoozed".to_owned()),
+                (s, _) => s,
+            };
             let mut last = None;
             if let Some(s) = status {
                 let status = parse_status(&s)?;
@@ -1086,6 +1106,7 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
                     .exec(Command::SetTicketStatus {
                         ticket_id: id.clone(),
                         status,
+                        until,
                     })
                     .await?
                     .into_iter()

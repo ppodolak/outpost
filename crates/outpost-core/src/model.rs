@@ -290,6 +290,9 @@ pub enum Command {
     SetTicketStatus {
         ticket_id: Id,
         status: TicketStatus,
+        /// Snoozed until (unix seconds); `None` snoozes for 4 hours.
+        #[serde(default)]
+        until: Option<i64>,
     },
     AssignTicket {
         ticket_id: Id,

@@ -929,7 +929,11 @@ impl Live {
                 }
                 Ok(vec![])
             }
-            Command::SetTicketStatus { ticket_id, status } => {
+            Command::SetTicketStatus {
+                ticket_id,
+                status,
+                until,
+            } => {
                 use ops::edit_conversation_status::{ConversationStatus as S, Variables};
                 let stored = |x: &str| match x {
                     "Unread" => S::Unread,
@@ -949,16 +953,13 @@ impl Live {
                 let (next, snooze) = match status {
                     TicketStatus::Open => (S::Active, None),
                     TicketStatus::Closed => (S::Inactive, None),
-                    // ponytail: fixed 4 h snooze; a duration prompt comes with the Desk composer work (M4).
-                    TicketStatus::Snoozed => (
-                        S::Snoozed,
-                        Some(
-                            jiff::Timestamp::now()
-                                .checked_add(jiff::SignedDuration::from_hours(4))
-                                .map(|t| t.to_string())
-                                .unwrap_or_default(),
-                        ),
-                    ),
+                    TicketStatus::Snoozed => {
+                        let at =
+                            until.unwrap_or_else(|| jiff::Timestamp::now().as_second() + 4 * 3600);
+                        let at = jiff::Timestamp::from_second(at)
+                            .map_err(|e| Error::Config(e.to_string()))?;
+                        (S::Snoozed, Some(at.to_string()))
+                    }
                 };
                 let data = self
                     .api

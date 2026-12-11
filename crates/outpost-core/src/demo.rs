@@ -542,9 +542,9 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
             }
             vec![Event::MessageUpdated(m.clone())]
         }
-        Command::SetTicketStatus { ticket_id, status } => {
-            update_ticket(state, &ticket_id, |t| t.status = status)
-        }
+        Command::SetTicketStatus {
+            ticket_id, status, ..
+        } => update_ticket(state, &ticket_id, |t| t.status = status),
         Command::AssignTicket { ticket_id, user_id } => {
             update_ticket(state, &ticket_id, |t| t.assignee = Some(user_id))
         }

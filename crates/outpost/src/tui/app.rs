@@ -1301,6 +1301,7 @@ impl App {
             (Some("pins"), _) => return self.apply(Action::ShowPins),
             (Some("dnd"), arg) => return self.dnd(arg),
             (Some("remind"), arg) => return self.remind(arg),
+            (Some("snooze"), arg) => return self.snooze(arg),
             (Some("read"), _) => {
                 let cmds = self.mark_channel_read_now();
                 if cmds.is_empty() {
@@ -1372,6 +1373,29 @@ impl App {
 
     /// `:dnd` (1 h), `:dnd 30m`, `:dnd 2h`, `:dnd off`: silences notifications
     /// and shows you as "do not disturb" to others.
+    /// `:snooze [30m|2h|1d|tomorrow|14:30]` on the selected ticket; 4 hours without a time.
+    fn snooze(&mut self, arg: Option<&str>) -> Vec<Command> {
+        let Some(t) = self
+            .selected_ticket()
+            .cloned()
+            .filter(|_| self.tab == Tab::Desk)
+        else {
+            return self.say("select a help desk conversation first (Desk)".into());
+        };
+        let until = match arg {
+            None => None,
+            Some(w) => match outpost_core::model::parse_when(w, now_secs()) {
+                Some(at) => Some(at),
+                None => return self.say(format!("`{w}`: use 30m, 2h, 1d, tomorrow or 14:30")),
+            },
+        };
+        vec![Command::SetTicketStatus {
+            ticket_id: t.id,
+            status: TicketStatus::Snoozed,
+            until,
+        }]
+    }
+
     /// `:remind 30m|2h|1d|tomorrow|14:30|done` on the selected message.
     fn remind(&mut self, arg: Option<&str>) -> Vec<Command> {
         let Some(m) = self.selected_message().cloned() else {
@@ -1640,7 +1664,14 @@ impl App {
                 }
             }
             Action::TicketClose => return self.ticket_status(TicketStatus::Closed),
-            Action::TicketSnooze => return self.ticket_status(TicketStatus::Snoozed),
+            // `s` asks until when; `:snooze 2h` does it directly.
+            Action::TicketSnooze if self.tab == Tab::Desk && self.selected_ticket().is_some() => {
+                self.cmdline = "snooze ".into();
+                self.mode = Mode::Command;
+                return self
+                    .say("snooze until: 30m, 2h, 1d, tomorrow, 14:30 (enter alone: 4h)".into());
+            }
+            Action::TicketSnooze => {}
             Action::TicketReopen => return self.ticket_status(TicketStatus::Open),
             Action::TicketTags => {
                 if self.tab == Tab::Desk
@@ -1868,6 +1899,7 @@ impl App {
             Some(t) if t.status != status => vec![Command::SetTicketStatus {
                 ticket_id: t.id.clone(),
                 status,
+                until: None,
             }],
             _ => vec![],
         }
@@ -2653,6 +2685,28 @@ mod tests {
     }
 
     #[test]
+    fn snooze_asks_until_when() {
+        let mut a = app();
+        typed(&mut a, "3");
+        let t = a.selected_ticket().unwrap().id.clone();
+        typed(&mut a, "s");
+        assert_eq!((a.mode, a.cmdline.as_str()), (Mode::Command, "snooze "));
+        a.mode = Mode::Normal;
+        let cmds = a.run_command("snooze 2h");
+        assert!(
+            matches!(&cmds[..], [Command::SetTicketStatus { ticket_id, status: TicketStatus::Snoozed, until: Some(at) }]
+                if *ticket_id == t && *at > now_secs() + 7000),
+            "{cmds:?}"
+        );
+        // No time: the default 4 hours.
+        assert!(matches!(
+            &a.run_command("snooze")[..],
+            [Command::SetTicketStatus { until: None, .. }]
+        ));
+        assert!(a.run_command("snooze someday").is_empty());
+    }
+
+    #[test]
     fn closing_ticket_keeps_selection_in_range() {
         let mut a = app();
         typed(&mut a, "3");
@@ -2663,7 +2717,8 @@ mod tests {
             cmds,
             vec![Command::SetTicketStatus {
                 ticket_id: last.id.clone(),
-                status: TicketStatus::Closed
+                status: TicketStatus::Closed,
+                until: None,
             }]
         );
         let mut closed = last;
