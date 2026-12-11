@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-12-11
 
 - Notifications follow your Inbox settings per conversation: muted
   conversations never notify, "all" ones notify for every message,
