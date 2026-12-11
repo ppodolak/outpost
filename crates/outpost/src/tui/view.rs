@@ -304,9 +304,10 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
                     };
                     format!("send reply to {}{cc}", p.recipients.to.join(", "))
                 };
+                let n = p.body.lines().count();
                 format!(
-                    "{what} ({} lines)? y sends · e edits · any other key keeps a draft",
-                    p.body.lines().count()
+                    "{what} ({n} line{})? y sends · e edits · any other key keeps a draft",
+                    if n == 1 { "" } else { "s" }
                 )
             }
             None => "delete this message? y deletes, any other key keeps it".into(),
@@ -334,11 +335,14 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
         };
         spans.push(Span::styled(hint, dim()));
     }
-    f.render_widget(Line::from(spans), area);
-    f.render_widget(
-        Line::from(Span::styled("ctrl-k palette · ? help ", dim())).right_aligned(),
-        area,
-    );
+    let left = Line::from(spans);
+    let right = "ctrl-k palette · ? help ";
+    // The hint on the right only when it does not run into the text on the left.
+    let fits = left.width() + right.chars().count() + 2 <= area.width as usize;
+    f.render_widget(left, area);
+    if fits {
+        f.render_widget(Line::from(Span::styled(right, dim())).right_aligned(), area);
+    }
 }
 
 // ---- Activity -------------------------------------------------------------

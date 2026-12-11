@@ -45,6 +45,19 @@ outpost debug schema           # rewrites graphql/schema.graphql from the live A
 outpost debug schema --check   # what CI-style drift checking runs
 ```
 
+## Screenshots and recordings
+
+The GIFs in the README are recorded from the demo with
+[vhs](https://github.com/charmbracelet/vhs); the scripts are in
+`docs/tapes/`. After a visible change, re-record from the repo root:
+
+```sh
+vhs docs/tapes/chat.tape   # also desk.tape, cli.tape
+```
+
+The social preview is `.github/assets/social-preview.png`, rendered from the
+HTML next to it.
+
 ## Decisions
 
 Larger design choices are recorded in [`docs/adr/`](docs/adr/). If your change

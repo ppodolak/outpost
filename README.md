@@ -8,31 +8,9 @@ next to it.
 [![Release](https://img.shields.io/github/v/release/ppodolak/outpost)](https://github.com/ppodolak/outpost/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
 
-```text
-  1 Activity 3 │ 2 Chat 3 │ 3 Desk 2 │                                              ● you  DEMO
-╭ Conversations ───────╮╭ #backend ────────────────────────────────────────────────────────────╮
-│Channels              ││ kasia · 17:11                                                        │
-│ # backend            ││   Grafana: reconnects dropped from 1.2k/h to 90/h 🎉                 │
-│ # general            ││   🎉 3                                                               │
-│ # support-team      2││   The fix in one place, retry with jitter:                           │
-│ # releases           ││                                                                      │
-│ ✦ milo               ││   ▎ rust                                                             │
-│                      ││   ▎ let delay = base * 2u32.pow(attempt).min(30);                    │
-│Direct messages       ││   ▎ sleep(delay + jitter()).await; // spread reconnects              │
-│ ● anna             1 ││                                                                      │
-│ ◐ piotr              ││   • before: 1.2k/h                                                   │
-│                      ││   • after: 90/h                                                      │
-│                      ││                                                                      │
-│                      ││▌piotr · 17:25                                                        │
-│                      ││▌  nice. Attaching the before/after export:                           │
-│                      ││▌  📷 reconnects-before-after.png · 239 KB                            │
-│                      ││▌  📄 grafana-export.csv · 18 KB                                      │
-│                      ││╭────────────────────────────────────────────────────────────────────╮│
-│                      │││› message #backend  (i to write, enter to send)                     ││
-│                      ││╰────────────────────────────────────────────────────────────────────╯│
-╰──────────────────────╯╰──────────────────────────────────────────────────────────────────────╯
- NORMAL  i write · r thread · + react · enter thread                    ctrl-k palette · ? help
-```
+![outpost in the demo: browsing channels, a thread, writing with @mention and emoji completion, a reaction, the command palette](docs/assets/chat.gif)
+
+<sub>Recorded with `outpost --demo`, which needs no account.</sub>
 
 ## Why outpost
 
@@ -159,6 +137,8 @@ Signed in to `prod` as you@yourcompany.com.
 
 ## Using the client
 
+![The help desk: triage longest-waiting first, assign, reply in $EDITOR with the To/Cc header, confirm, close](docs/assets/desk.gif)
+
 Press `?` for every key and `ctrl-k` for the palette. The essentials:
 
 **Getting around**
@@ -206,6 +186,8 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 | `:profile <name>` | switch account or environment |
 
 ## Scripting
+
+![The command line: unread channels, a status-line format, sending a message, the help desk queue as JSON through jq](docs/assets/cli.gif)
 
 Every command takes `--json`, `--profile <name>` and `--demo`.
 
