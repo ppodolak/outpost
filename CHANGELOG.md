@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.2 — 2026-12-11
 
 - Sharp images in terminals that don't answer outpost's graphics question
   (Warp, VS Code): the protocol is chosen by the terminal's name instead of
