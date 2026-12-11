@@ -69,6 +69,12 @@ enum Cmd {
         #[command(subcommand)]
         cmd: Option<StatusCmd>,
     },
+    /// Help desk analytics: volumes, response times, teammates, AI support.
+    Analytics {
+        /// How many days back.
+        #[arg(long, default_value_t = 7)]
+        days: u32,
+    },
     /// Search messages (Team Chat by default).
     Search {
         query: String,
@@ -272,6 +278,7 @@ async fn run(cli: Cli) -> Result<()> {
             cli::status(set, demo, profile, json).await
         }
         Cmd::Search { query, desk } => cli::search(query, desk, demo, profile, json).await,
+        Cmd::Analytics { days } => cli::analytics(days, demo, profile, json).await,
         Cmd::Login {
             device,
             reset_secret,

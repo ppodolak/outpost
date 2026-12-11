@@ -190,6 +190,7 @@ pub fn draw(f: &mut Frame, app: &App, media: &mut Media) {
         Tab::Activity => draw_activity(f, app, body),
         Tab::Chat => draw_chat(f, app, body, media),
         Tab::Desk => draw_desk(f, app, body),
+        Tab::Analytics => super::analytics::draw(f, app, body),
     }
     draw_status(f, app, status);
     match app.mode {
@@ -213,6 +214,7 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
         (1, Tab::Activity, "Activity", activity as u32),
         (2, Tab::Chat, "Chat", chat),
         (3, Tab::Desk, "Desk", desk as u32),
+        (4, Tab::Analytics, "Analytics", 0),
     ] {
         let style = if app.tab == tab {
             fg(ACCENT).add_modifier(Modifier::BOLD | Modifier::REVERSED)
@@ -341,6 +343,7 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
                 _ => "i write · r thread · + react · enter thread",
             },
             Tab::Desk => "r/R reply · n note · t tags · c s O status · A assign",
+            Tab::Analytics => "r range: 7 / 30 / 90 days",
         };
         spans.push(Span::styled(hint, dim()));
     }
@@ -496,6 +499,8 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
                 _ if c.muted => ("🔕".to_owned(), dim()),
                 ChannelKind::Channel if c.agent => ("✦".to_owned(), fg(Color::Magenta)),
                 ChannelKind::Channel => ("#".to_owned(), dim()),
+                // A group DM: several people, so no single status dot.
+                ChannelKind::Direct if c.peer.is_none() => ("◇".to_owned(), dim()),
                 ChannelKind::Direct => {
                     let p = c
                         .peer

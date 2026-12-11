@@ -1,0 +1,29 @@
+# The three reports of Inbox's Analytics page, in one request.
+query Analytics($from: String!, $to: String!, $timezone: String!) {
+  analyticsOverall(from: $from, to: $to, timezone: $timezone) {
+    __typename
+    ... on AnalyticsOverallResult {
+      range { from to granularity wasClamped }
+      tiles { newCount repliedCount closedCount repliesCount medianTtrMs medianFrtMs medianNrtMs medianConversationDurationMs }
+      trend { bucket newCount closedCount }
+      closedVsReopened { bucket closedCount reopenedCount }
+      repliedVsReplies { bucket repliedCount repliesCount }
+    }
+    ... on Error { errorCode errorMessage }
+  }
+  analyticsTeammates(from: $from, to: $to, timezone: $timezone, sortBy: repliesSent, sortDir: desc, limit: 20) {
+    __typename
+    ... on AnalyticsTeammatesResult {
+      level { bucket openCount snoozedCount }
+      rows { userId name conversationsAssigned conversationsRepliedTo repliesSent closedCount medianTtrMs medianFrtMs }
+    }
+    ... on Error { errorCode errorMessage }
+  }
+  analyticsAiSupport(from: $from, to: $to, timezone: $timezone) {
+    __typename
+    ... on AnalyticsAiSupportResult {
+      outcomes { handledCount resolvedCount stillInProgressCount handedOverCount takenOverCount }
+    }
+    ... on Error { errorCode errorMessage }
+  }
+}

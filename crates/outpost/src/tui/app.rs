@@ -248,6 +248,9 @@ pub struct App {
     pub update_available: Option<String>,
     /// Desk conversations marked with `x` for a bulk action.
     pub marked: Vec<Id>,
+    /// The Analytics tab: the last reports loaded, and the range shown.
+    pub analytics: Option<outpost_core::model::Analytics>,
+    pub analytics_days: u32,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -329,6 +332,8 @@ impl App {
             mark_read: Default::default(),
             update_available: None,
             marked: Vec::new(),
+            analytics: None,
+            analytics_days: 7,
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -1639,6 +1644,9 @@ impl App {
                 self.mode = Mode::Insert;
             }
             Action::Insert => return self.say("switch to Chat (2) to write a message".into()),
+            Action::ReplyInThread if self.tab == Tab::Analytics => {
+                return self.next_analytics_range();
+            }
             Action::ReplyInThread if self.tab == Tab::Desk => return self.desk_write(false, false),
             Action::DeskReplyAll if self.tab == Tab::Desk => return self.desk_write(false, true),
             Action::DeskNote if self.tab == Tab::Desk => return self.desk_write(true, false),
@@ -1747,14 +1755,16 @@ impl App {
                 return self.go_tab(match self.tab {
                     Tab::Activity => Tab::Chat,
                     Tab::Chat => Tab::Desk,
-                    Tab::Desk => Tab::Activity,
+                    Tab::Desk => Tab::Analytics,
+                    Tab::Analytics => Tab::Activity,
                 });
             }
             Action::PrevTab => {
                 return self.go_tab(match self.tab {
-                    Tab::Activity => Tab::Desk,
+                    Tab::Activity => Tab::Analytics,
                     Tab::Chat => Tab::Activity,
                     Tab::Desk => Tab::Chat,
+                    Tab::Analytics => Tab::Desk,
                 });
             }
             Action::NextUnread | Action::PrevUnread => {
@@ -1860,7 +1870,24 @@ impl App {
                 vec![]
             }
             Tab::Activity => vec![],
+            // Fresh numbers each time the tab is opened.
+            Tab::Analytics => vec![Command::LoadAnalytics {
+                days: self.analytics_days,
+            }],
         }
+    }
+
+    /// `r` in Analytics: the next range (7 → 30 → 90 days), loaded at once.
+    fn next_analytics_range(&mut self) -> Vec<Command> {
+        self.analytics_days = match self.analytics_days {
+            7 => 30,
+            30 => 90,
+            _ => 7,
+        };
+        self.say(format!("loading the last {} days…", self.analytics_days));
+        vec![Command::LoadAnalytics {
+            days: self.analytics_days,
+        }]
     }
 
     fn move_by(&mut self, delta: i64) {
@@ -1871,6 +1898,7 @@ impl App {
             (cur as i64 + delta).clamp(0, len as i64 - 1) as usize
         };
         match self.tab {
+            Tab::Analytics => {}
             Tab::Activity => self.activity_sel = step(self.activity_sel, self.data.activity.len()),
             Tab::Desk => {
                 self.ticket_sel = step(self.ticket_sel, self.visible_tickets().len());
@@ -1901,6 +1929,7 @@ impl App {
 
     fn open(&mut self) -> Vec<Command> {
         match self.tab {
+            Tab::Analytics => vec![],
             Tab::Activity => {
                 let Some(a) = self.data.activity.get_mut(self.activity_sel) else {
                     return vec![];
@@ -2490,6 +2519,7 @@ impl App {
                     .min(self.visible_tickets().len().saturating_sub(1));
             }
             Event::CustomEmojiUpdated(names) => self.data.custom_emoji = names,
+            Event::AnalyticsLoaded(a) => self.analytics = Some(a),
             Event::Notice(text) => self.flash = Some((text, Instant::now())),
             Event::ActivityAdded(a) => {
                 if a.kind == ActivityKind::Reminder {
@@ -2812,7 +2842,7 @@ mod tests {
     fn which_key_prefix_then_action() {
         let mut a = app();
         typed(&mut a, "g");
-        assert_eq!(a.which_key().len(), 7);
+        assert_eq!(a.which_key().len(), 8);
         typed(&mut a, "d");
         assert!(a.pending.is_empty());
         assert_eq!(a.tab, Tab::Desk);
@@ -2900,6 +2930,33 @@ mod tests {
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
             "{cmds:?}"
         );
+    }
+
+    #[test]
+    fn analytics_tab_loads_and_changes_range() {
+        let mut a = app();
+        let cmds = typed(&mut a, "4");
+        assert_eq!(a.tab, Tab::Analytics);
+        assert!(
+            matches!(&cmds[..], [Command::LoadAnalytics { days: 7 }]),
+            "{cmds:?}"
+        );
+        assert!(matches!(
+            &typed(&mut a, "r")[..],
+            [Command::LoadAnalytics { days: 30 }]
+        ));
+        assert!(matches!(
+            &typed(&mut a, "r")[..],
+            [Command::LoadAnalytics { days: 90 }]
+        ));
+        assert!(matches!(
+            &typed(&mut a, "r")[..],
+            [Command::LoadAnalytics { days: 7 }]
+        ));
+        a.on_event(Event::AnalyticsLoaded(
+            outpost_core::demo::sample_analytics(7),
+        ));
+        assert_eq!(a.analytics.as_ref().unwrap().teammates.len(), 3);
     }
 
     #[test]

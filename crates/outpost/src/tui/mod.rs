@@ -1,6 +1,8 @@
 //! Full-screen client (ADR-0008, ADR-0014).
 
+mod analytics;
 mod app;
+pub use analytics::duration as analytics_duration;
 mod blocks;
 mod clipboard;
 mod keymap;

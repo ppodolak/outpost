@@ -292,7 +292,8 @@ impl Cache {
             Event::Typing { .. }
             | Event::SearchResults { .. }
             | Event::CustomEmojiUpdated(_)
-            | Event::Notice(_) => Ok(()),
+            | Event::Notice(_)
+            | Event::AnalyticsLoaded(_) => Ok(()),
             Event::MessageDeleted { message_id, .. } => {
                 self.conn
                     .execute("DELETE FROM messages WHERE id = ?1", [message_id])

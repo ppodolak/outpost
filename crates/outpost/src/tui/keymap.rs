@@ -10,6 +10,7 @@ pub enum Tab {
     Activity,
     Chat,
     Desk,
+    Analytics,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -114,6 +115,11 @@ static ACTIONS: &[(&str, Action, &str)] = &[
     ("tab-activity", Action::GoTab(Tab::Activity), "Activity tab"),
     ("tab-chat", Action::GoTab(Tab::Chat), "Chat tab"),
     ("tab-desk", Action::GoTab(Tab::Desk), "Desk tab"),
+    (
+        "tab-analytics",
+        Action::GoTab(Tab::Analytics),
+        "Analytics tab",
+    ),
     ("next-tab", Action::NextTab, "next tab"),
     ("prev-tab", Action::PrevTab, "previous tab"),
     ("next-unread", Action::NextUnread, "next unread"),
@@ -185,11 +191,13 @@ static DEFAULTS: &[(&str, &str)] = &[
     ("1", "tab-activity"),
     ("2", "tab-chat"),
     ("3", "tab-desk"),
+    ("4", "tab-analytics"),
     ("g t", "next-tab"),
     ("g T", "prev-tab"),
     ("g a", "tab-activity"),
     ("g c", "tab-chat"),
     ("g d", "tab-desk"),
+    ("g n", "tab-analytics"),
     ("] u", "next-unread"),
     ("[ u", "prev-unread"),
     ("+", "react"),
@@ -341,7 +349,7 @@ mod tests {
     fn defaults_sequences_and_prefixes() {
         let k = Keymap::default();
         assert!(matches!(k.lookup("j"), Lookup::Action(Action::Down)));
-        assert!(matches!(k.lookup("g"), Lookup::Pending(v) if v.len() == 7));
+        assert!(matches!(k.lookup("g"), Lookup::Pending(v) if v.len() == 8));
         assert!(matches!(k.lookup("g g"), Lookup::Action(Action::Top)));
         assert!(matches!(k.lookup("z"), Lookup::None));
         let mut seen = std::collections::HashSet::new();

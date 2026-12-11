@@ -739,6 +739,7 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
         Command::Search { .. } => vec![],
         // Forwarding goes out through the public API; the demo has nothing to show for it.
         Command::DeskForward { .. } | Command::DeskSend { .. } => vec![],
+        Command::LoadAnalytics { days } => vec![Event::AnalyticsLoaded(sample_analytics(days))],
         Command::SetChannelNotify { channel_id, level } => {
             if let Some(c) = state.channels.iter_mut().find(|c| c.id == channel_id) {
                 c.muted = level.is_none();
@@ -782,6 +783,65 @@ fn update_ticket(state: &mut Snapshot, id: &str, f: impl FnOnce(&mut Ticket)) ->
             vec![Event::TicketUpdated(t.clone())]
         })
         .unwrap_or_default()
+}
+
+/// Plausible numbers for the demo's Analytics tab.
+pub fn sample_analytics(days: u32) -> Analytics {
+    let points = days.min(30) as usize;
+    let wave = |i: usize, base: f64, swing: f64| {
+        (base + swing * ((i as f64) * 0.7).sin()).max(0.0).round() as u64
+    };
+    let label = |i: usize| format!("day {}", i + 1);
+    let series = |base_a: f64, base_b: f64| -> Vec<Bucket> {
+        (0..points)
+            .map(|i| Bucket {
+                label: label(i),
+                a: wave(i, base_a, base_a * 0.4),
+                b: wave(i + 2, base_b, base_b * 0.35),
+            })
+            .collect()
+    };
+    let trend = series(42.0, 38.0);
+    let new = trend.iter().map(|b| b.a).sum();
+    let closed = trend.iter().map(|b| b.b).sum();
+    let person = |name: &str, k: u64, frt: f64| TeammateStats {
+        name: name.into(),
+        assigned: 9 * k,
+        replied_to: 8 * k,
+        replies: 13 * k,
+        closed: 7 * k,
+        median_first_response_ms: Some(frt * 60_000.0),
+        median_resolution_ms: Some(frt * 9.0 * 60_000.0),
+    };
+    Analytics {
+        days,
+        weekly: days > 60,
+        clamped: false,
+        new,
+        replied: new * 9 / 10,
+        closed,
+        replies: new * 2,
+        median_first_response_ms: Some(23.0 * 60_000.0),
+        median_next_response_ms: Some(41.0 * 60_000.0),
+        median_resolution_ms: Some(5.2 * 3_600_000.0),
+        median_duration_ms: Some(19.0 * 3_600_000.0),
+        trend,
+        closed_vs_reopened: series(38.0, 4.0),
+        replied_vs_replies: series(37.0, 80.0),
+        levels: series(64.0, 12.0),
+        teammates: vec![
+            person("Anna", 6, 14.0),
+            person("You", 5, 22.0),
+            person("Piotr", 3, 35.0),
+        ],
+        ai: Some(AiStats {
+            handled: 120,
+            resolved: 74,
+            in_progress: 9,
+            handed_over: 31,
+            taken_over: 6,
+        }),
+    }
 }
 
 #[cfg(test)]

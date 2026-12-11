@@ -396,6 +396,68 @@ pub fn system_note(m: &Value) -> Option<SystemNote> {
     })
 }
 
+/// Inbox's three Analytics reports → model. Teammates and AI support may be
+/// unavailable on their own; the overview must be there.
+pub fn analytics(data: &Value, days: u32) -> Result<Analytics> {
+    let o = ok(data, "analyticsOverall")?;
+    let n = |v: &Value| v.as_u64().unwrap_or(0);
+    let ms = |v: &Value| v.as_f64();
+    let buckets = |v: &Value, a: &str, b: &str| {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| Bucket {
+                label: s(&p["bucket"]),
+                a: n(&p[a]),
+                b: n(&p[b]),
+            })
+            .collect::<Vec<_>>()
+    };
+    let t = &o["tiles"];
+    let teammates = ok(data, "analyticsTeammates").ok();
+    let ai = ok(data, "analyticsAiSupport").ok().map(|a| &a["outcomes"]);
+    Ok(Analytics {
+        days,
+        weekly: o["range"]["granularity"] == "week",
+        clamped: o["range"]["wasClamped"] == true,
+        new: n(&t["newCount"]),
+        replied: n(&t["repliedCount"]),
+        closed: n(&t["closedCount"]),
+        replies: n(&t["repliesCount"]),
+        median_first_response_ms: ms(&t["medianFrtMs"]),
+        median_next_response_ms: ms(&t["medianNrtMs"]),
+        median_resolution_ms: ms(&t["medianTtrMs"]),
+        median_duration_ms: ms(&t["medianConversationDurationMs"]),
+        trend: buckets(&o["trend"], "newCount", "closedCount"),
+        closed_vs_reopened: buckets(&o["closedVsReopened"], "closedCount", "reopenedCount"),
+        replied_vs_replies: buckets(&o["repliedVsReplies"], "repliedCount", "repliesCount"),
+        levels: teammates
+            .map(|t| buckets(&t["level"], "openCount", "snoozedCount"))
+            .unwrap_or_default(),
+        teammates: teammates
+            .and_then(|t| t["rows"].as_array())
+            .into_iter()
+            .flatten()
+            .map(|r| TeammateStats {
+                name: opt(&r["name"]).unwrap_or_else(|| s(&r["userId"])),
+                assigned: n(&r["conversationsAssigned"]),
+                replied_to: n(&r["conversationsRepliedTo"]),
+                replies: n(&r["repliesSent"]),
+                closed: n(&r["closedCount"]),
+                median_first_response_ms: ms(&r["medianFrtMs"]),
+                median_resolution_ms: ms(&r["medianTtrMs"]),
+            })
+            .collect(),
+        ai: ai.map(|a| AiStats {
+            handled: n(&a["handledCount"]),
+            resolved: n(&a["resolvedCount"]),
+            in_progress: n(&a["stillInProgressCount"]),
+            handed_over: n(&a["handedOverCount"]),
+            taken_over: n(&a["takenOverCount"]),
+        }),
+    })
+}
+
 fn ui_blocks(v: &Value) -> Vec<UiBlock> {
     v.as_array()
         .into_iter()
@@ -481,25 +543,30 @@ fn chat_channel(
     unread: &HashMap<String, u32>,
 ) -> Channel {
     let id = s(&c["_id"]);
-    // DMs: the other person, by id (for their status) and by name.
-    let peer = (kind == ChannelKind::Direct)
-        .then(|| {
-            c["users"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .find(|u| *u != me)
-                .map(str::to_owned)
-        })
-        .flatten();
+    // DMs: the other people. One → their name and status; several → a group
+    // named after its members; none → your notes to yourself.
+    let mut others: Vec<&str> = c["users"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|u| *u != me)
+        .collect();
+    others.dedup();
+    let peer = (kind == ChannelKind::Direct && others.len() == 1).then(|| others[0].to_owned());
+    let person = |u: &str| {
+        users
+            .get(u)
+            .map(|x| x.name.clone())
+            .unwrap_or_else(|| u.to_owned())
+    };
     let name = match kind {
-        ChannelKind::Direct => peer
-            .as_ref()
-            .and_then(|u| users.get(u))
-            .map(|u| u.name.clone())
-            .or_else(|| opt(&c["name"]))
-            .unwrap_or_else(|| "direct message".into()),
+        ChannelKind::Direct => match others.as_slice() {
+            [] => "Notes to self".to_owned(),
+            [one] => person(one),
+            [a, b] => format!("{}, {}", person(a), person(b)),
+            [a, b, rest @ ..] => format!("{}, {} +{}", person(a), person(b), rest.len()),
+        },
         ChannelKind::Channel => opt(&c["name"]).unwrap_or_else(|| id.clone()),
     };
     let unread = unread
@@ -1367,6 +1434,32 @@ impl Live {
                 let mut events = self.refresh_tickets(&ticket_ids).await?;
                 events.push(Event::Notice(notice));
                 Ok(events)
+            }
+            Command::LoadAnalytics { days } => {
+                let now = jiff::Timestamp::now();
+                let from = now
+                    .checked_sub(jiff::SignedDuration::from_hours(24 * i64::from(days)))
+                    .map_err(|e| Error::Config(e.to_string()))?;
+                let timezone = jiff::tz::TimeZone::system()
+                    .iana_name()
+                    .unwrap_or("UTC")
+                    .to_owned();
+                let data = self
+                    .api
+                    .run::<ops::Analytics>(ops::analytics::Variables {
+                        from: from.to_string(),
+                        to: now.to_string(),
+                        timezone,
+                    })
+                    .await?;
+                let a = analytics(&data, days).map_err(|e| match e {
+                    Error::Server(m) if m.contains("permission") => Error::Server(
+                        "Analytics needs the \"View analytics\" permission in Inbox; ask an admin"
+                            .into(),
+                    ),
+                    e => e,
+                })?;
+                Ok(vec![Event::AnalyticsLoaded(a)])
             }
             Command::SetChannelNotify { channel_id, level } => {
                 use ops::set_conversation_notification::{

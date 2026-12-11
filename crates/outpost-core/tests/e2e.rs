@@ -74,7 +74,8 @@ impl Respond for FakeInbox {
             }
             "ChatConversations" => json!({ "conversations": { "__typename": "ConversationList",
                 "conversationsChannels": [conv("c1", Some("backend"), &["me", "u1"])],
-                "conversationsDirect": [conv("d1", None, &["me", "u1"])] } }),
+                "conversationsDirect": [conv("d1", None, &["me", "u1"]), conv("g1", Some("x"), &["me", "u1", "u2", "u3", "u4"]),
+                                        conv("n1", Some("x"), &["me"])] } }),
             "HelpdeskConversations" => {
                 json!({ "conversationListEmail": { "__typename": "ConversationListEmail",
                 "pageInfo": { "nextCursor": null, "hasNextPage": false },
@@ -91,6 +92,16 @@ impl Respond for FakeInbox {
                 "pageInfo": {}, "items": [] } })
             }
             "MessageReminders" => json!({ "messageReminders": [] }),
+            "Analytics" => json!({
+                "analyticsOverall": { "__typename": "AnalyticsOverallResult",
+                    "range": { "from": v["from"], "to": v["to"], "granularity": "day", "wasClamped": false },
+                    "tiles": { "newCount": 12, "repliedCount": 10, "closedCount": 9, "repliesCount": 20,
+                               "medianTtrMs": 3600000.0, "medianFrtMs": 600000.0, "medianNrtMs": null, "medianConversationDurationMs": null },
+                    "trend": [{ "bucket": "2026-12-10", "newCount": 5, "closedCount": 4 }, { "bucket": "2026-12-11", "newCount": 7, "closedCount": 5 }],
+                    "closedVsReopened": [], "repliedVsReplies": [] },
+                "analyticsTeammates": { "__typename": "Error", "errorCode": "ACCESS_DENIED", "errorMessage": "no" },
+                "analyticsAiSupport": { "__typename": "AnalyticsAiSupportResult",
+                    "outcomes": { "handledCount": 3, "resolvedCount": 2, "stillInProgressCount": 0, "handedOverCount": 1, "takenOverCount": 0 } } }),
             "CreateMessage" => {
                 json!({ "createMessage": { "__typename": "CreateMessage", "success": true, "errors": [],
                 "message": { "_id": "sent1", "userId": "me", "content": v["content"], "createdAt": "1765400100000",
@@ -148,6 +159,16 @@ async fn main_flows_against_a_mock_inbox() {
         (dm.name.as_str(), dm.peer.as_deref()),
         ("Anna Kowalska", Some("u1")),
         "DMs know the person"
+    );
+    let group = snap.channels.iter().find(|c| c.id == "g1").unwrap();
+    assert_eq!(
+        (group.name.as_str(), group.peer.as_deref()),
+        ("Anna Kowalska, u2 +2", None),
+        "group DMs name their members"
+    );
+    assert_eq!(
+        snap.channels.iter().find(|c| c.id == "n1").unwrap().name,
+        "Notes to self"
     );
     assert!(
         snap.channels.iter().find(|c| c.id == "c1").unwrap().muted,
@@ -219,6 +240,34 @@ async fn main_flows_against_a_mock_inbox() {
             |e| matches!(e, Event::Notice(n) if n == "1 of 2 closed; 1 failed (ACCESS_DENIED)")
         ),
         "{ev:?}"
+    );
+
+    // Analytics: the overview and AI support, even when the teammates report is not allowed.
+    let ev = live
+        .handle(Command::LoadAnalytics { days: 7 })
+        .await
+        .expect("analytics");
+    let a = ev
+        .iter()
+        .find_map(|e| match e {
+            Event::AnalyticsLoaded(a) => Some(a.clone()),
+            _ => None,
+        })
+        .expect("loaded");
+    assert_eq!((a.new, a.closed, a.trend.len()), (12, 9, 2));
+    assert_eq!(a.median_first_response_ms, Some(600_000.0));
+    assert!(a.teammates.is_empty());
+    assert_eq!(a.ai.map(|x| x.handled), Some(3));
+    let from = fake.calls("Analytics")[0]["from"]
+        .as_str()
+        .unwrap_or("")
+        .to_owned();
+    assert!(
+        from.ends_with('Z')
+            && !fake.calls("Analytics")[0]["timezone"]
+                .as_str()
+                .unwrap_or("")
+                .is_empty()
     );
 
     // Notification level, saved in Inbox and reflected in the channel.

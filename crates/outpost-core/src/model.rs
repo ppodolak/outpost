@@ -350,6 +350,62 @@ pub struct Snapshot {
     pub notify: NotifySettings,
 }
 
+/// Inbox's Analytics reports for a time range (help desk work and AI support).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Analytics {
+    pub days: u32,
+    /// Buckets are weeks (long ranges) rather than days.
+    pub weekly: bool,
+    /// Inbox shortened the range (plan history limit).
+    pub clamped: bool,
+    pub new: u64,
+    pub replied: u64,
+    pub closed: u64,
+    pub replies: u64,
+    pub median_first_response_ms: Option<f64>,
+    pub median_next_response_ms: Option<f64>,
+    pub median_resolution_ms: Option<f64>,
+    pub median_duration_ms: Option<f64>,
+    /// New vs closed conversations per bucket.
+    pub trend: Vec<Bucket>,
+    /// Closed vs reopened.
+    pub closed_vs_reopened: Vec<Bucket>,
+    /// Conversations replied to vs replies sent.
+    pub replied_vs_replies: Vec<Bucket>,
+    /// Open vs snoozed conversations over time.
+    pub levels: Vec<Bucket>,
+    pub teammates: Vec<TeammateStats>,
+    pub ai: Option<AiStats>,
+}
+
+/// One point of a two-series chart: `a` and `b` as the chart names them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bucket {
+    pub label: String,
+    pub a: u64,
+    pub b: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TeammateStats {
+    pub name: String,
+    pub assigned: u64,
+    pub replied_to: u64,
+    pub replies: u64,
+    pub closed: u64,
+    pub median_first_response_ms: Option<f64>,
+    pub median_resolution_ms: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AiStats {
+    pub handled: u64,
+    pub resolved: u64,
+    pub in_progress: u64,
+    pub handed_over: u64,
+    pub taken_over: u64,
+}
+
 /// Changes pushed by a backend (socket events in production).
 #[derive(Debug, Clone)]
 pub enum Event {
@@ -388,6 +444,8 @@ pub enum Event {
     CustomEmojiUpdated(Vec<String>),
     /// A line for the status bar, e.g. how a bulk action went.
     Notice(String),
+    /// The Analytics reports for the range asked for.
+    AnalyticsLoaded(Analytics),
 }
 
 /// Requests from the UI to a backend. Serializable so unsent ones can wait
@@ -481,6 +539,10 @@ pub enum Command {
         subject: String,
         text: String,
         recipients: crate::compose::Recipients,
+    },
+    /// Inbox's Analytics reports for the last `days` days.
+    LoadAnalytics {
+        days: u32,
     },
     /// Notify for every message, only @mentions, or never (muted). Saved in Inbox.
     SetChannelNotify {

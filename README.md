@@ -172,7 +172,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 
 | Key | |
 |---|---|
-| `1` `2` `3` | Activity, Chat, Desk |
+| `1` `2` `3` `4` | Activity, Chat, Desk, Analytics (`r` there: 7 / 30 / 90 days) |
 | `j` `k` · `h` `l` · `tab` | move, switch panes |
 | `enter` | open a channel or thread, jump from Activity |
 | `]u` | next unread conversation |
@@ -241,6 +241,7 @@ outpost desk forward <message-id> --to boss@acme.io --comment "FYI"   # API key
 outpost desk send --from support@acme.io --to jan@x.io --subject "Hi" "text"   # API key
 
 outpost search "rollback" [--desk]
+outpost analytics [--days 30] [--json]                          # help desk numbers, teammates, AI
 outpost status [set online|away|dnd|invisible]
 outpost unread --cache --format '✉ {mentions} · desk {desk}'   # no network: tmux, prompts
 outpost watch [--types mention,dm,desk.assigned,reminder]      # live events, one JSON per line

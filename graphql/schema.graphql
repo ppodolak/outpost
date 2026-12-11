@@ -7,6 +7,116 @@ type AllTagsResponseType {
 
 union AllTagsResponseTypeErrorUnion = Error | AllTagsResponseType
 
+type AnalyticsAiOutcomes {
+  handledCount: Int!
+  resolvedCount: Int!
+  stillInProgressCount: Int!
+  handedOverCount: Int!
+  takenOverCount: Int!
+}
+
+type AnalyticsAiSupportResult {
+  outcomes: AnalyticsAiOutcomes!
+}
+
+union AnalyticsAiSupportResultErrorUnion = Error | AnalyticsAiSupportResult
+
+type AnalyticsClosedVsReopenedPoint {
+  bucket: String!
+  closedCount: Int!
+  reopenedCount: Int!
+}
+
+enum AnalyticsGranularity {
+  day
+  week
+}
+
+type AnalyticsLevelPoint {
+  bucket: String!
+  openCount: Int!
+  snoozedCount: Int!
+}
+
+type AnalyticsOverallResult {
+  range: AnalyticsResolvedRange!
+  tiles: AnalyticsOverallTiles!
+  trend: [AnalyticsTrendPoint!]!
+  closedVsReopened: [AnalyticsClosedVsReopenedPoint!]!
+  repliedVsReplies: [AnalyticsRepliedVsRepliesPoint!]!
+}
+
+union AnalyticsOverallResultErrorUnion = Error | AnalyticsOverallResult
+
+type AnalyticsOverallTiles {
+  newCount: Int!
+  repliedCount: Int!
+  closedCount: Int!
+  repliesCount: Int!
+  medianTtrMs: Float
+  medianFrtMs: Float
+  medianNrtMs: Float
+  medianConversationDurationMs: Float
+}
+
+type AnalyticsRepliedVsRepliesPoint {
+  bucket: String!
+  repliedCount: Int!
+  repliesCount: Int!
+}
+
+type AnalyticsResolvedRange {
+  from: String!
+  to: String!
+  granularity: AnalyticsGranularity!
+  wasClamped: Boolean!
+}
+
+enum AnalyticsSortDir {
+  asc
+  desc
+}
+
+enum AnalyticsSource {
+  all
+  teammates
+  milo
+}
+
+type AnalyticsTeammateRow {
+  userId: String!
+  name: String
+  conversationsAssigned: Int!
+  conversationsRepliedTo: Int!
+  repliesSent: Int!
+  closedCount: Int!
+  medianTtrMs: Float
+  medianFrtMs: Float
+}
+
+type AnalyticsTeammatesResult {
+  level: [AnalyticsLevelPoint!]!
+  rows: [AnalyticsTeammateRow!]!
+}
+
+union AnalyticsTeammatesResultErrorUnion = Error | AnalyticsTeammatesResult
+
+enum AnalyticsTeammatesSortBy {
+  name
+  conversationsAssigned
+  conversationsRepliedTo
+  repliesSent
+  closedCount
+  medianTtrMs
+  medianFrtMs
+}
+
+type AnalyticsTrendPoint {
+  bucket: String!
+  newCount: Int!
+  closedCount: Int!
+}
+
 type AssignUserToConversation {
   _id: String
   assignee: User
@@ -518,6 +628,9 @@ type Query {
   organization: OrganizationErrorUnion
   searchMessages(searchQuery: String, msgType: String!, tagId: String, filters: SearchFiltersInput, pagination: SearchPaginationInput!): MessageListSearchErrorUnion
   getAllTags(status: String!, pagination: TagsListPaginationInput!, sortBy: String, sortOrder: SortDirectionEnum, searchQuery: String, createdByUserId: String): AllTagsResponseTypeErrorUnion
+  analyticsOverall(from: String!, to: String!, timezone: String!, channelIds: [String!], source: AnalyticsSource): AnalyticsOverallResultErrorUnion
+  analyticsTeammates(from: String!, to: String!, timezone: String!, channelIds: [String!], sortBy: AnalyticsTeammatesSortBy, sortDir: AnalyticsSortDir, limit: Int, offset: Int): AnalyticsTeammatesResultErrorUnion
+  analyticsAiSupport(from: String!, to: String!, timezone: String!, channelIds: [String!]): AnalyticsAiSupportResultErrorUnion
   messageReminders(conversationId: ID!): [MessageReminder!]!
 }
 

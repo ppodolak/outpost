@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Analytics: a fourth tab (`4`) with Inbox's help desk reports: new,
+  replied and closed conversations, replies, median first-response,
+  next-response and resolution times, charts of new vs closed, closed vs
+  reopened and open/snoozed over time, a teammates table and AI teammate
+  outcomes. `r` switches between 7, 30 and 90 days. `outpost analytics
+  [--days N] [--json]` for scripts. Needs Inbox's "View analytics" permission.
+- Fixed: group DMs showed as duplicates of one member ("Ania Kawa" three
+  times). They're now named after their members ("Ania Kawa, Kasia +2") with
+  a ◇ instead of a status dot; your notes-to-self conversation is "Notes to
+  self".
+
 ## 0.5.1 — 2026-12-11
 
 - Messages from integrations (incoming webhook templates, e.g. alerts) keep

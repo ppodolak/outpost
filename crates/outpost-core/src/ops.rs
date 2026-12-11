@@ -380,3 +380,12 @@ pub struct CreateLiveChatMessage;
     variables_derives = "Debug, Clone"
 )]
 pub struct SetConversationNotification;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/Analytics.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct Analytics;

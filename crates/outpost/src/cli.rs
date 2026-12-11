@@ -1225,6 +1225,99 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
     Ok(())
 }
 
+/// `outpost analytics`: Inbox's help desk reports, as text or JSON.
+pub async fn analytics(days: u32, demo: bool, profile: Option<&str>, json: bool) -> Result<()> {
+    if !(1..=365).contains(&days) {
+        return Err(Error::Config("--days must be between 1 and 365".into()));
+    }
+    let mut src = Source::open(demo, profile).await?;
+    let a = src
+        .exec(Command::LoadAnalytics { days })
+        .await?
+        .into_iter()
+        .find_map(|e| match e {
+            Event::AnalyticsLoaded(a) => Some(a),
+            _ => None,
+        })
+        .ok_or_else(|| Error::Server("no analytics in the answer".into()))?;
+    if json {
+        print_json(&serde_json::to_value(&a).map_err(anyhow::Error::from)?);
+        return Ok(());
+    }
+    let d = crate::tui::analytics_duration;
+    println!(
+        "Help desk, last {} days{}",
+        a.days,
+        if a.clamped {
+            " (shortened by your plan's history limit)"
+        } else {
+            ""
+        }
+    );
+    println!(
+        "  {} new · {} replied · {} closed · {} replies sent",
+        a.new, a.replied, a.closed, a.replies
+    );
+    println!(
+        "  median first response {} · next response {} · to resolve {}",
+        d(a.median_first_response_ms),
+        d(a.median_next_response_ms),
+        d(a.median_resolution_ms)
+    );
+    let spark = |values: Vec<u64>| -> String {
+        const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+        let max = values.iter().copied().max().unwrap_or(0).max(1) as f64;
+        values
+            .iter()
+            .map(|v| BARS[((*v as f64 / max) * 7.0).round() as usize])
+            .collect()
+    };
+    let per = if a.weekly { "week" } else { "day" };
+    println!(
+        "\n  new per {per}     {}",
+        spark(a.trend.iter().map(|b| b.a).collect())
+    );
+    println!(
+        "  closed per {per}  {}",
+        spark(a.trend.iter().map(|b| b.b).collect())
+    );
+    println!(
+        "  reopened        {}",
+        spark(a.closed_vs_reopened.iter().map(|b| b.b).collect())
+    );
+    if !a.teammates.is_empty() {
+        println!(
+            "\n  {:<20} {:>8} {:>10} {:>8} {:>7} {:>15} {:>11}",
+            "Teammate",
+            "Assigned",
+            "Replied to",
+            "Replies",
+            "Closed",
+            "First response",
+            "To resolve"
+        );
+        for t in &a.teammates {
+            println!(
+                "  {:<20} {:>8} {:>10} {:>8} {:>7} {:>15} {:>11}",
+                t.name.chars().take(20).collect::<String>(),
+                t.assigned,
+                t.replied_to,
+                t.replies,
+                t.closed,
+                d(t.median_first_response_ms),
+                d(t.median_resolution_ms)
+            );
+        }
+    }
+    if let Some(ai) = &a.ai {
+        println!(
+            "\n  AI teammate: {} handled · {} resolved · {} handed to people · {} in progress",
+            ai.handled, ai.resolved, ai.handed_over, ai.in_progress
+        );
+    }
+    Ok(())
+}
+
 pub async fn search(
     query: String,
     desk: bool,
@@ -1372,6 +1465,7 @@ mod tests {
                 Command::Pin { .. } => Some("chat pin"),
                 Command::Remind { .. } => Some("chat remind"),
                 Command::SetChannelNotify { .. } => Some("chat notify"),
+                Command::LoadAnalytics { .. } => Some("analytics"),
                 Command::SetTicketStatus { .. } | Command::AssignTicket { .. } => Some("desk set"),
                 Command::BulkTicketStatus { .. } | Command::BulkAssign { .. } => {
                     Some("desk set ID ID …")
