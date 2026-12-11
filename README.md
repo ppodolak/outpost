@@ -1,12 +1,20 @@
-# outpost
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset=".github/assets/wordmark-dark.svg">
+    <img alt="outpost" src=".github/assets/wordmark-light.svg" height="96">
+  </picture>
+</h1>
 
-**Inbox in your terminal.** Team chat and the shared help desk in one fast,
-keyboard-driven client for macOS, Linux and Windows, with a scriptable command line
-next to it.
+<p align="center">
+  <b>Inbox in your terminal.</b> Team chat and the shared help desk in one fast,
+  keyboard-driven client for macOS, Linux and Windows, with a scriptable command line next to it.
+</p>
 
-[![CI](https://github.com/ppodolak/outpost/actions/workflows/ci.yml/badge.svg)](https://github.com/ppodolak/outpost/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/ppodolak/outpost)](https://github.com/ppodolak/outpost/releases/latest)
-[![License: MIT](https://img.shields.io/badge/license-MIT-yellow.svg)](LICENSE)
+<p align="center">
+  <a href="https://github.com/ppodolak/outpost/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/ppodolak/outpost/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/ppodolak/outpost/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/ppodolak/outpost"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-yellow.svg"></a>
+</p>
 
 ![outpost in the demo: browsing channels, a thread, writing with @mention and emoji completion, a reaction, the command palette](docs/assets/chat.gif)
 
