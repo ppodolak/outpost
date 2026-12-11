@@ -48,7 +48,7 @@ pub struct SidebarSection {
 }
 
 /// `[ui]`.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ui {
     /// `default`, `light`, `high-contrast`, or a file in `<config>/themes/<name>.toml`.
@@ -56,6 +56,9 @@ pub struct Ui {
     /// `open` (default): opening a channel marks it read. `manual`: only `:read` does.
     #[serde(default)]
     pub mark_read: MarkRead,
+    /// Tell me when a newer outpost is out (checks GitHub at most once a day).
+    #[serde(default = "yes")]
+    pub update_check: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
@@ -76,6 +79,16 @@ pub struct Notifications {
     pub quiet_hours: Option<String>,
     /// argv of your own notifier; title and body are appended.
     pub command: Option<Vec<String>>,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Self {
+            theme: None,
+            mark_read: MarkRead::default(),
+            update_check: true,
+        }
+    }
 }
 
 fn yes() -> bool {
@@ -309,5 +322,16 @@ client_id = "abc"
             parse("[profiles.x]\napi_url=\"a\"\nauth_issuer=\"b\"\nclient_id=\"c\"\napi_ulr=\"d\"")
                 .unwrap_err();
         assert!(err.contains("api_ulr"), "{err}");
+    }
+}
+
+#[cfg(test)]
+mod ui_default_tests {
+    #[test]
+    fn update_check_is_on_without_a_ui_section() {
+        let c: super::Config = super::from_toml("").unwrap();
+        assert!(c.ui.update_check);
+        let c: super::Config = super::from_toml("[ui]\ntheme = \"light\"").unwrap();
+        assert!(c.ui.update_check);
     }
 }

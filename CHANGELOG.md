@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-11
 
+- Tells you when a newer release is out: `⬆ version` in the header, a line
+  after terminal commands, the upgrade command for how you installed it.
+  At most one check a day; off with `[ui] update_check = false` or
+  `OUTPOST_NO_UPDATE_CHECK=1`.
 - Snooze until a time: `s` asks (`2h`, `tomorrow`, `14:30`; Enter alone is
   4 hours), `:snooze 2h`, `desk set --snooze tomorrow`.
 - Activity is filled at start with unread direct messages and mentions that

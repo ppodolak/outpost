@@ -61,6 +61,8 @@ pub enum Action {
     /// Run a saved search (`[searches]`).
     RunSearch(String),
     MarkRead,
+    /// Show how to upgrade to the newer release.
+    ShowUpgrade,
     OpenChannel(usize),
     OpenTicket(usize),
 }

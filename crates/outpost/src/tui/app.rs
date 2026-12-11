@@ -242,6 +242,8 @@ pub struct App {
     pub searches: std::collections::BTreeMap<String, String>,
     /// `[ui] mark_read`.
     pub mark_read: outpost_core::config::MarkRead,
+    /// A newer outpost release, when one is out.
+    pub update_available: Option<String>,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -321,6 +323,7 @@ impl App {
             sections: Vec::new(),
             searches: Default::default(),
             mark_read: Default::default(),
+            update_available: None,
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -614,6 +617,13 @@ impl App {
                 label: "Mark this channel read".into(),
                 hint: ":read".into(),
                 action: Action::MarkRead,
+            });
+        }
+        if let Some(v) = &self.update_available {
+            items.push(PaletteItem {
+                label: format!("outpost {v} is out: how to upgrade"),
+                hint: "update".into(),
+                action: Action::ShowUpgrade,
             });
         }
         for (name, query) in &self.searches {
@@ -1542,6 +1552,11 @@ impl App {
             }
             Action::RunSearch(q) => return self.run_search(q),
             Action::MarkRead => return self.run_command("read"),
+            Action::ShowUpgrade => {
+                if let Some(v) = self.update_available.clone() {
+                    self.flash = Some((outpost_core::update::notice(&v), Instant::now()));
+                }
+            }
             Action::CommandLine => {
                 self.cmdline.clear();
                 self.mode = Mode::Command;

@@ -231,10 +231,14 @@ fn draw_tabs(f: &mut Frame, app: &App, area: Rect) {
 
     let me = app.data.users.get(&app.data.me);
     let (dot, dot_style) = presence_dot(me.map(|u| u.presence).unwrap_or(Presence::Offline));
-    let mut right = vec![
+    let mut right = vec![];
+    if let Some(v) = &app.update_available {
+        right.push(Span::styled(format!("⬆ {v}  "), fg(Color::Green)));
+    }
+    right.extend([
         Span::styled(dot, dot_style),
         Span::raw(format!(" {} ", me.map(|u| u.name.as_str()).unwrap_or("?"))),
-    ];
+    ]);
     if let Some(until) = app.dnd_until.filter(|u| *u > now()) {
         let clock = local(until).strftime("%H:%M").to_string();
         right.push(Span::styled(

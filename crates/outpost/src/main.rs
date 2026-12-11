@@ -177,6 +177,12 @@ async fn main() -> ExitCode {
     let cli = Cli::parse();
     let profile = cli.profile.clone();
     let signs_in = matches!(cli.cmd, Some(Cmd::Login { .. } | Cmd::Logout { .. }));
+    // After a command in a terminal (not the client, `watch`, or JSON for scripts): a newer release?
+    let notify_update = cli.cmd.is_some()
+        && !cli.json
+        && !matches!(cli.cmd, Some(Cmd::Watch { .. } | Cmd::Debug { .. }))
+        && std::io::stderr().is_terminal()
+        && config::load().map(|c| c.ui.update_check).unwrap_or(true);
     let mut result = run(cli).await;
     // Expired or missing session in a terminal: offer to sign in, then do what was asked.
     if let Err(Error::NotSignedIn(why)) = &result
@@ -197,6 +203,9 @@ async fn main() -> ExitCode {
                 Err(e) => Err(e),
             };
         }
+    }
+    if notify_update && let Some(v) = outpost_core::update::newer_version().await {
+        eprintln!("\n{}", outpost_core::update::notice(&v));
     }
     match result {
         Ok(()) => ExitCode::SUCCESS,

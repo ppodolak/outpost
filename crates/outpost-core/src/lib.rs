@@ -17,6 +17,7 @@ pub mod platform;
 pub mod public_api;
 pub mod schema;
 pub mod socket;
+pub mod update;
 
 pub use error::{Error, Result};
 

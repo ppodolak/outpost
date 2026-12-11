@@ -54,6 +54,12 @@ On Windows, in PowerShell:
 powershell -ExecutionPolicy Bypass -c "irm https://github.com/ppodolak/outpost/releases/latest/download/outpost-installer.ps1 | iex"
 ```
 
+outpost tells you when a newer release is out: a `⬆` in the client's header,
+and one line after a command run in a terminal, with the upgrade command for
+how you installed it. It asks GitHub's public release page at most once a day,
+sending nothing but the request. Turn it off with `[ui] update_check = false`
+or `OUTPOST_NO_UPDATE_CHECK=1`.
+
 Or from source, with Rust installed:
 
 ```sh

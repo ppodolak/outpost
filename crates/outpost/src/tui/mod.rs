@@ -151,6 +151,18 @@ async fn run(
     mut errors: mpsc::Receiver<String>,
     api: Option<Api>,
 ) -> Result<()> {
+    // A newer release, looked up in the background (at most once a day).
+    let (update_tx, mut update_rx) = mpsc::channel::<String>(1);
+    if outpost_core::config::load()
+        .map(|c| c.ui.update_check)
+        .unwrap_or(true)
+    {
+        tokio::spawn(async move {
+            if let Some(v) = outpost_core::update::newer_version().await {
+                let _ = update_tx.send(v).await;
+            }
+        });
+    }
     // `init` enters the alternate screen and raw mode and installs a panic
     // hook that restores the terminal before the panic message prints.
     if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
@@ -206,6 +218,11 @@ async fn run(
             },
             Some(msg) = errors.recv() => {
                 app.flash = Some((msg, std::time::Instant::now()));
+                vec![]
+            }
+            Some(version) = update_rx.recv() => {
+                app.flash = Some((outpost_core::update::notice(&version), std::time::Instant::now()));
+                app.update_available = Some(version);
                 vec![]
             }
             Some((a, then, failed)) = dl_rx.recv() => {
