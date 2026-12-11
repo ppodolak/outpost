@@ -7,7 +7,6 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/ppodolak/outpost"
-homepage = "https://github.com/ppodolak/outpost"
 
 [workspace.dependencies]
 outpost-core = { path = "crates/outpost-core" }
