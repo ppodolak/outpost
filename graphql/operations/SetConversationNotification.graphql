@@ -1,0 +1,7 @@
+mutation SetConversationNotification($conversationId: String!, $value: ConversationNotificationValue!) {
+  setConversationNotification(conversationId: $conversationId, value: $value) {
+    __typename
+    ... on SetConversationNotification { success conversationStatus { _id statuses notificationLevel } }
+    ... on Error { errorCode errorMessage }
+  }
+}

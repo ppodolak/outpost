@@ -63,6 +63,8 @@ pub enum ChatCmd {
         #[arg(long)]
         yes: bool,
     },
+    /// When a conversation notifies you: all, mentions, or mute. Saved in Inbox.
+    Notify { target: String, level: String },
     /// Remind me about a message: WHEN is 30m, 2h, 1d, tomorrow, 14:30, or `done`.
     Remind {
         target: String,
@@ -531,6 +533,37 @@ pub async fn chat(cmd: ChatCmd, demo: bool, profile: Option<&str>, json: bool) -
                 print_json(&json!({ "id": message_id, "deleted": true }));
             } else {
                 eprintln!("deleted {message_id}");
+            }
+        }
+        ChatCmd::Notify { target, level } => {
+            use outpost_core::model::NotifyLevel;
+            let channel = resolve_channel(src.snap(), &target)?.clone();
+            let level = match level.as_str() {
+                "all" => Some(NotifyLevel::All),
+                "mentions" => Some(NotifyLevel::Mentions),
+                "mute" | "muted" | "off" => None,
+                other => {
+                    return Err(Error::Config(format!(
+                        "`{other}`: use all, mentions or mute"
+                    )));
+                }
+            };
+            src.exec(Command::SetChannelNotify {
+                channel_id: channel.id.clone(),
+                level,
+            })
+            .await?;
+            let what = match level {
+                None => "muted".to_owned(),
+                Some(NotifyLevel::All) => "notifies for every message".to_owned(),
+                Some(NotifyLevel::Mentions) => {
+                    "notifies for @mentions and direct messages".to_owned()
+                }
+            };
+            if json {
+                print_json(&json!({ "id": channel.id, "muted": level.is_none(), "level": level }));
+            } else {
+                eprintln!("{} {what}", channel.name);
             }
         }
         ChatCmd::Remind {
@@ -1338,6 +1371,7 @@ mod tests {
                 Command::Delete { .. } => Some("chat delete"),
                 Command::Pin { .. } => Some("chat pin"),
                 Command::Remind { .. } => Some("chat remind"),
+                Command::SetChannelNotify { .. } => Some("chat notify"),
                 Command::SetTicketStatus { .. } | Command::AssignTicket { .. } => Some("desk set"),
                 Command::BulkTicketStatus { .. } | Command::BulkAssign { .. } => {
                     Some("desk set ID ID …")

@@ -204,6 +204,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 | | |
 |---|---|
 | `:dnd 1h` · `:dnd off` | do not disturb |
+| `:notify all` · `mentions` · `mute` | when this conversation notifies you (saved in Inbox) |
 | `:read` | mark the channel read (with `mark_read = "manual"`) |
 | `:ai <question>` | ask the AI teammate; it answers in its ✦ channel |
 | `:profile <name>` | switch account or environment |
@@ -222,6 +223,7 @@ outpost chat send '#backend' --attach report.pdf "here it is"
 outpost chat react '#backend' <message-id> tada [--remove]
 outpost chat edit | delete | pin '#backend' <message-id> …
 outpost chat remind '#backend' <message-id> 2h   # or tomorrow, 14:30, done
+outpost chat notify '#backend' all               # or mentions, mute
 
 outpost desk list [--status open|snoozed|closed|all]
 outpost desk read <id>

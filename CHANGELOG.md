@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Notifications follow your Inbox settings per conversation: muted
+  conversations never notify, "all" ones notify for every message,
+  "mentions" (Inbox's default) for @mentions and direct messages, and
+  "pause notifications" in Inbox silences everything. Change it with
+  `:notify all|mentions|mute` (or the palette, or `chat notify`); it's saved
+  in Inbox, so the web app agrees. Muted conversations show 🔕.
+
 ## 0.4.4 — 2026-12-11
 
 - Fixed: the status dots next to people in Direct messages always showed

@@ -111,6 +111,12 @@ union ConversationListEmailErrorUnion = Error | ConversationListEmail
 
 union ConversationListErrorUnion = Error | ConversationList
 
+enum ConversationNotificationValue {
+  All
+  Mentions
+  Muted
+}
+
 enum ConversationSortField {
   LAST_ACTIVITY
   WAITING_SINCE
@@ -439,6 +445,7 @@ type Mutation {
   updateMessageTags(messageId: String!, addTagIds: [String], removeTagIds: [String]): MessageUpdateTagsErrorUnion
   editConversation(conversationId: String!, users: [String], removeFromConversation: Boolean, setAsReadForCurrentUser: Boolean, sharedWith: [String], removeUserIds: [String]): EditConversationErrorUnion
   editConversationStatus(conversationId: String!, status: ConversationStatus!, prevStatus: ConversationStatus!, snoozeTimestamp: String, senderSocketId: String): EditConversationStatusErrorUnion
+  setConversationNotification(conversationId: String!, value: ConversationNotificationValue!): SetConversationNotificationErrorUnion
   assignUserToConversation(conversationId: String!, userId: String): AssignUserToConversationErrorUnion
   bulkEditConversationStatus(conversationIds: [ID!]!, status: ConversationStatus!, snoozeTimestamp: String, senderSocketId: String): BulkActionResultErrorUnion
   bulkAssignUserToConversation(conversationIds: [ID!]!, userId: ID, senderSocketId: String): BulkActionResultErrorUnion
@@ -521,6 +528,13 @@ input SearchPaginationInput {
   perPage: Int
 }
 
+type SetConversationNotification {
+  success: Boolean!
+  conversationStatus: UserConversationsStatuses!
+}
+
+union SetConversationNotificationErrorUnion = Error | SetConversationNotification
+
 type SimpleTagsType {
   _id: ID!
   name: String!
@@ -585,6 +599,16 @@ type TeamChatAvailabilityState {
   until: String
 }
 
+enum TeamChatNotificationLevel {
+  All
+  Mentions
+}
+
+type TeamChatNotificationSettings {
+  level: TeamChatNotificationLevel!
+  paused: Boolean!
+}
+
 type TeamChatStatus {
   userId: String!
   availability: TeamChatAvailabilityState
@@ -604,9 +628,11 @@ type User {
   _id: String
   organization: String
   username: String
+  settings: UserSettings!
   displayName: String
   defaultChatChannelId: String
   userAvatar: UserAvatar
+  conversationsStatuses: [UserConversationsStatuses]
 }
 
 enum UserAccountStatus {
@@ -616,6 +642,19 @@ enum UserAccountStatus {
 
 type UserAvatar {
   image: UserFile
+}
+
+enum UserConversationStatus {
+  Unread
+  Muted
+  Archived
+  Favorite
+}
+
+type UserConversationsStatuses {
+  _id: String
+  statuses: [UserConversationStatus]
+  notificationLevel: TeamChatNotificationLevel
 }
 
 union UserErrorUnion = Error | User
@@ -634,6 +673,10 @@ union UserListErrorUnion_org = Error | UserList
 input UserListSortInput {
   field: UserSortField!
   direction: SortDirectionEnum!
+}
+
+type UserSettings {
+  teamChatNotifications: TeamChatNotificationSettings!
 }
 
 enum UserSortField {

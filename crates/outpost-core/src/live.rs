@@ -480,6 +480,8 @@ fn chat_channel(
         },
         agent: c["agentHome"] == true,
         peer,
+        muted: false,
+        notify: None,
     }
 }
 
@@ -710,6 +712,30 @@ pub struct Live {
     stored_status: HashMap<Id, String>,
     /// Client events to the socket (typing); set while `run` owns a socket.
     socket_out: Option<mpsc::UnboundedSender<(String, Value)>>,
+    /// Per conversation: muted, and its own notification level.
+    conv_notify: HashMap<Id, (bool, Option<NotifyLevel>)>,
+    notify: NotifySettings,
+}
+
+fn notify_level(v: &Value) -> Option<NotifyLevel> {
+    match v.as_str()? {
+        "All" => Some(NotifyLevel::All),
+        "Mentions" => Some(NotifyLevel::Mentions),
+        _ => None,
+    }
+}
+
+/// `UserConversationsStatuses` → (muted, own level).
+fn conv_notify_entry(st: &Value) -> (Id, (bool, Option<NotifyLevel>)) {
+    let muted = st["statuses"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|x| x == "Muted");
+    (
+        s(&st["_id"]),
+        (muted, notify_level(&st["notificationLevel"])),
+    )
 }
 
 impl Live {
@@ -720,6 +746,17 @@ impl Live {
         let me = s(&profile["_id"]);
         let me_username = s(&profile["username"]);
         let chat_root = s(&profile["defaultChatChannelId"]);
+        let t = &profile["settings"]["teamChatNotifications"];
+        let notify = NotifySettings {
+            level: notify_level(&t["level"]).unwrap_or_default(),
+            paused: t["paused"] == true,
+        };
+        let conv_notify = profile["conversationsStatuses"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(conv_notify_entry)
+            .collect();
         let mut live = Self {
             api,
             me,
@@ -728,6 +765,8 @@ impl Live {
             state: Snapshot::default(),
             stored_status: HashMap::new(),
             socket_out: None,
+            conv_notify,
+            notify,
         };
         let snap = live.load().await?;
         Ok((live, snap))
@@ -960,6 +999,7 @@ impl Live {
             activity: vec![],
             tags,
             custom_emoji,
+            notify: self.notify,
         };
         Ok(self.state.clone())
     }
@@ -988,6 +1028,12 @@ impl Live {
                     .flatten()
                     .map(|c| chat_channel(c, kind, users, &self.me, unread)),
             );
+        }
+        for c in &mut out {
+            if let Some((muted, level)) = self.conv_notify.get(&c.id) {
+                c.muted = *muted;
+                c.notify = *level;
+            }
         }
         Ok(out)
     }
@@ -1278,6 +1324,33 @@ impl Live {
                 let mut events = self.refresh_tickets(&ticket_ids).await?;
                 events.push(Event::Notice(notice));
                 Ok(events)
+            }
+            Command::SetChannelNotify { channel_id, level } => {
+                use ops::set_conversation_notification::{
+                    ConversationNotificationValue as V, Variables,
+                };
+                let value = match level {
+                    None => V::Muted,
+                    Some(NotifyLevel::All) => V::All,
+                    Some(NotifyLevel::Mentions) => V::Mentions,
+                };
+                let data = self
+                    .api
+                    .run::<ops::SetConversationNotification>(Variables {
+                        conversation_id: channel_id.clone(),
+                        value,
+                    })
+                    .await?;
+                mutation_ok(&data, "setConversationNotification")?;
+                let (id, entry) =
+                    conv_notify_entry(&data["setConversationNotification"]["conversationStatus"]);
+                let key = if id.is_empty() { channel_id } else { id };
+                self.conv_notify.insert(key.clone(), entry);
+                if let Some(c) = self.state.channels.iter_mut().find(|c| c.id == key) {
+                    c.muted = entry.0;
+                    c.notify = entry.1;
+                }
+                Ok(vec![Event::ChannelsUpdated(self.state.channels.clone())])
             }
             Command::DeskSend {
                 from,

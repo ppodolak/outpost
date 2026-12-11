@@ -492,6 +492,8 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
         lines.push(Line::styled(title, dim()));
         for (i, c) in members {
             let (prefix, prefix_style) = match c.kind {
+                // Muted in Inbox: no notifications from here.
+                _ if c.muted => ("🔕".to_owned(), dim()),
                 ChannelKind::Channel if c.agent => ("✦".to_owned(), fg(Color::Magenta)),
                 ChannelKind::Channel => ("#".to_owned(), dim()),
                 ChannelKind::Direct => {
@@ -515,7 +517,7 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
             } else {
                 Span::raw("")
             };
-            let name_w = w.saturating_sub(3 + count.width());
+            let name_w = w.saturating_sub(2 + prefix.width() + count.width());
             let name_style = if c.unread > 0 { bold() } else { Style::new() };
             let mut line = Line::from(vec![
                 Span::raw(" "),

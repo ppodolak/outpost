@@ -30,6 +30,8 @@ fn channel(id: &str, name: &str, kind: ChannelKind, unread: u32, mentions: u32) 
         agent: false,
         // Demo DMs are named after the person, whose id is the same name.
         peer: (kind == ChannelKind::Direct).then(|| name.into()),
+        muted: false,
+        notify: None,
     }
 }
 
@@ -441,6 +443,7 @@ pub fn snapshot(now: i64) -> Snapshot {
         activity,
         tags,
         custom_emoji: vec!["partyparrot".into()],
+        notify: NotifySettings::default(),
     }
 }
 
@@ -695,6 +698,13 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
         Command::Search { .. } => vec![],
         // Forwarding goes out through the public API; the demo has nothing to show for it.
         Command::DeskForward { .. } | Command::DeskSend { .. } => vec![],
+        Command::SetChannelNotify { channel_id, level } => {
+            if let Some(c) = state.channels.iter_mut().find(|c| c.id == channel_id) {
+                c.muted = level.is_none();
+                c.notify = level;
+            }
+            vec![Event::ChannelsUpdated(state.channels.clone())]
+        }
         Command::MarkRead { .. }
         | Command::LoadChannel { .. }
         | Command::LoadTicket { .. }

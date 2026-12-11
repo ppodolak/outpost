@@ -1,7 +1,11 @@
 query Me {
   profile {
     __typename
-    ... on User { _id username displayName organization defaultChatChannelId }
+    ... on User {
+      _id username displayName organization defaultChatChannelId
+      settings { teamChatNotifications { level paused } }
+      conversationsStatuses { _id statuses notificationLevel }
+    }
     ... on Error { errorCode errorMessage }
   }
 }

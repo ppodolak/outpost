@@ -62,6 +62,8 @@ pub enum Action {
     SetPresence(Presence),
     /// Run a saved search (`[searches]`).
     RunSearch(String),
+    /// Run a `:` command line, e.g. from the palette.
+    Command(String),
     MarkRead,
     /// Show how to upgrade to the newer release.
     ShowUpgrade,

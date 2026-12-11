@@ -624,6 +624,27 @@ impl App {
                 action: Action::MarkRead,
             });
         }
+        if self.tab == Tab::Chat
+            && let Some(c) = self.current_channel()
+        {
+            for (label, arg) in [
+                ("Notify for every message here", "all"),
+                ("Notify only for @mentions here", "mentions"),
+                ("Mute this conversation", "mute"),
+            ] {
+                if (arg == "mute" && c.muted)
+                    || (!c.muted
+                        && c.notify.map(|l| format!("{l:?}").to_lowercase()) == Some(arg.into()))
+                {
+                    continue;
+                }
+                items.push(PaletteItem {
+                    label: label.into(),
+                    hint: format!(":notify {arg}"),
+                    action: Action::Command(format!("notify {arg}")),
+                });
+            }
+        }
         if let Some(v) = &self.update_available {
             items.push(PaletteItem {
                 label: format!("outpost {v} is out: how to upgrade"),
@@ -1330,6 +1351,7 @@ impl App {
             (Some("pins"), _) => return self.apply(Action::ShowPins),
             (Some("dnd"), arg) => return self.dnd(arg),
             (Some("remind"), arg) => return self.remind(arg),
+            (Some("notify"), arg) => return self.set_notify(arg),
             (Some("snooze"), arg) => return self.snooze(arg),
             (Some("read"), _) => {
                 let cmds = self.mark_channel_read_now();
@@ -1429,6 +1451,39 @@ impl App {
             ticket_id: t.id,
             status: TicketStatus::Snoozed,
             until,
+        }]
+    }
+
+    /// `:notify all|mentions|mute` for the open channel, saved in Inbox.
+    fn set_notify(&mut self, arg: Option<&str>) -> Vec<Command> {
+        use outpost_core::model::NotifyLevel;
+        let Some(c) = self
+            .current_channel()
+            .filter(|_| self.tab == Tab::Chat)
+            .cloned()
+        else {
+            return self.say("open a channel first (Chat)".into());
+        };
+        let level = match arg {
+            Some("all") => Some(NotifyLevel::All),
+            Some("mentions") => Some(NotifyLevel::Mentions),
+            Some("mute" | "muted" | "off" | "none") => None,
+            _ => {
+                let now = match self.data.notify.level_for(&c) {
+                    _ if c.muted => "muted",
+                    Some(NotifyLevel::All) => "every message",
+                    Some(NotifyLevel::Mentions) => "@mentions and direct messages",
+                    None => "nothing (notifications are paused in Inbox)",
+                };
+                return self.say(format!(
+                    "{} notifies for {now} · :notify all | mentions | mute",
+                    c.name
+                ));
+            }
+        };
+        vec![Command::SetChannelNotify {
+            channel_id: c.id,
+            level,
         }]
     }
 
@@ -1600,6 +1655,7 @@ impl App {
                 }
             }
             Action::RunSearch(q) => return self.run_search(q),
+            Action::Command(line) => return self.run_command(&line),
             Action::MarkRead => return self.run_command("read"),
             Action::ShowUpgrade => {
                 if let Some(v) = self.update_available.clone() {
@@ -2537,7 +2593,15 @@ impl App {
             let visible = self.focused
                 && self.tab == Tab::Chat
                 && self.current_channel().is_some_and(|c| c.id == m.channel_id);
-            if (direct || reply_to_me || m.mentions_me || m.text.contains(&me_tag)) && !visible {
+            let mentioned = m.mentions_me || m.text.contains(&me_tag);
+            // Inbox's own settings: paused or muted → nothing; "All" → every
+            // message; "Mentions" → mentions, direct messages, replies to you.
+            let wanted = match channel.as_ref().and_then(|c| self.data.notify.level_for(c)) {
+                None if channel.is_some() => false,
+                Some(outpost_core::model::NotifyLevel::All) => true,
+                _ => direct || reply_to_me || mentioned,
+            };
+            if wanted && !visible {
                 let who = self.user_name(&m.author_id).to_owned();
                 let title = match &channel {
                     Some(c) if !direct => format!("{who} · #{}", c.name),
@@ -2545,10 +2609,12 @@ impl App {
                 };
                 let why = if direct {
                     "direct message"
-                } else if m.mentions_me || m.text.contains(&me_tag) {
+                } else if mentioned {
                     "mentioned you"
-                } else {
+                } else if reply_to_me {
                     "replied to your thread"
+                } else {
+                    "new message"
                 };
                 let text = if m.text.trim().is_empty() && !m.attachments.is_empty() {
                     format!("📎 {}", m.attachments[0].name)
@@ -2834,6 +2900,65 @@ mod tests {
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
             "{cmds:?}"
         );
+    }
+
+    #[test]
+    fn notifications_follow_inbox_channel_settings() {
+        use outpost_core::model::NotifyLevel;
+        let mut a = app();
+        a.focused = false;
+        let msg = |a: &App, ch: &str, text: &str, id: &str| {
+            let mut m = a.data.messages["backend"][0].clone();
+            m.id = id.into();
+            m.channel_id = ch.into();
+            m.author_id = "tom".into();
+            m.text = text.into();
+            m.thread_root = None;
+            m
+        };
+        // Default (mentions): a plain message in a channel stays quiet.
+        let n0 = a.notices.len();
+        a.on_event(Event::MessageCreated(msg(&a, "general", "lunch?", "n1")));
+        assert_eq!(a.notices.len(), n0);
+        // "All" on #general: the same kind of message notifies.
+        a.data
+            .channels
+            .iter_mut()
+            .find(|c| c.id == "general")
+            .unwrap()
+            .notify = Some(NotifyLevel::All);
+        a.on_event(Event::MessageCreated(msg(&a, "general", "coffee?", "n2")));
+        assert_eq!(a.notices.len(), n0 + 1);
+        assert_eq!(a.notices.last().unwrap().subtitle, "new message");
+        // Muted: not even a mention notifies.
+        a.data
+            .channels
+            .iter_mut()
+            .find(|c| c.id == "general")
+            .unwrap()
+            .muted = true;
+        a.on_event(Event::MessageCreated(msg(&a, "general", "@you look", "n3")));
+        assert_eq!(a.notices.len(), n0 + 1);
+        // :notify sets it for the open channel.
+        typed(&mut a, "2");
+        let i = a
+            .data
+            .channels
+            .iter()
+            .position(|c| c.id == "backend")
+            .unwrap();
+        a.channel = i;
+        assert!(
+            matches!(&a.run_command("notify mute")[..], [Command::SetChannelNotify { channel_id, level: None }] if channel_id == "backend")
+        );
+        assert!(matches!(
+            &a.run_command("notify all")[..],
+            [Command::SetChannelNotify {
+                level: Some(NotifyLevel::All),
+                ..
+            }]
+        ));
+        assert!(a.run_command("notify").is_empty());
     }
 
     #[test]

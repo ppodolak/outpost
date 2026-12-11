@@ -251,7 +251,9 @@ mod tests {
     #[test]
     fn generated_types_decode_union_results() {
         let data: me::ResponseData = serde_json::from_value(serde_json::json!({
-            "profile": { "__typename": "User", "_id": "u1", "username": "anna", "displayName": "Anna", "organization": "o1", "defaultChatChannelId": "c1" }
+            "profile": { "__typename": "User", "_id": "u1", "username": "anna", "displayName": "Anna", "organization": "o1", "defaultChatChannelId": "c1",
+                "settings": { "teamChatNotifications": { "level": "Mentions", "paused": false } },
+                "conversationsStatuses": [{ "_id": "c9", "statuses": ["Muted"], "notificationLevel": null }] }
         }))
         .unwrap();
         match data.profile {
@@ -369,3 +371,12 @@ pub struct BulkAssignConversations;
     variables_derives = "Debug, Clone"
 )]
 pub struct CreateLiveChatMessage;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/SetConversationNotification.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct SetConversationNotification;

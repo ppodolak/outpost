@@ -46,6 +46,42 @@ pub struct Channel {
     /// Direct messages: the other person's user id (their status, picture).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer: Option<Id>,
+    /// You muted it in Inbox: no notifications.
+    #[serde(default)]
+    pub muted: bool,
+    /// Its own notification level in Inbox; `None` follows your default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notify: Option<NotifyLevel>,
+}
+
+/// When a conversation notifies (Inbox's Team Chat levels).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotifyLevel {
+    /// Every message.
+    All,
+    /// @mentions of you, and direct messages. Inbox's default.
+    #[default]
+    Mentions,
+}
+
+/// Your Team Chat notification settings in Inbox.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotifySettings {
+    pub level: NotifyLevel,
+    /// "Pause notifications": nothing notifies.
+    pub paused: bool,
+}
+
+impl NotifySettings {
+    /// Inbox's precedence: paused or muted → nothing; else the conversation's
+    /// own level, else the default. `None` means no notification.
+    pub fn level_for(&self, c: &Channel) -> Option<NotifyLevel> {
+        if self.paused || c.muted {
+            return None;
+        }
+        Some(c.notify.unwrap_or(self.level))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -278,6 +314,8 @@ pub struct Snapshot {
     pub tags: Vec<Tag>,
     /// Names of the organisation's own emoji; messages carry them as `:name:`.
     pub custom_emoji: Vec<String>,
+    /// Your Team Chat notification settings.
+    pub notify: NotifySettings,
 }
 
 /// Changes pushed by a backend (socket events in production).
@@ -412,6 +450,12 @@ pub enum Command {
         text: String,
         recipients: crate::compose::Recipients,
     },
+    /// Notify for every message, only @mentions, or never (muted). Saved in Inbox.
+    SetChannelNotify {
+        channel_id: Id,
+        /// `None`: muted.
+        level: Option<NotifyLevel>,
+    },
     /// Help desk tags, by name; applied to the ticket's latest message.
     SetTicketTags {
         ticket_id: Id,
@@ -451,6 +495,38 @@ pub fn mime_for(name: &str) -> &'static str {
         "txt" | "log" | "rs" | "ts" | "js" | "py" | "go" | "toml" | "yaml" | "yml" | "sh"
         | "sql" | "html" | "css" => "text/plain",
         _ => "application/octet-stream",
+    }
+}
+
+#[cfg(test)]
+mod notify_tests {
+    use super::*;
+
+    #[test]
+    fn inbox_precedence() {
+        let c = |muted, notify| Channel {
+            id: "c".into(),
+            name: "c".into(),
+            kind: ChannelKind::Channel,
+            unread: 0,
+            mentions: 0,
+            agent: false,
+            peer: None,
+            muted,
+            notify,
+        };
+        let def = NotifySettings::default();
+        assert_eq!(def.level_for(&c(false, None)), Some(NotifyLevel::Mentions));
+        assert_eq!(
+            def.level_for(&c(false, Some(NotifyLevel::All))),
+            Some(NotifyLevel::All)
+        );
+        assert_eq!(def.level_for(&c(true, Some(NotifyLevel::All))), None);
+        let paused = NotifySettings {
+            paused: true,
+            ..def
+        };
+        assert_eq!(paused.level_for(&c(false, Some(NotifyLevel::All))), None);
     }
 }
 
