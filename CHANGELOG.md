@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.0 — 2026-12-11
+
+- **Windows** (x86_64): a Windows build and PowerShell installer; credentials
+  in Windows Credential Manager, toast notifications, clipboard and paste-image
+  through PowerShell.
+- **Stays signed in** the way Inbox's desktop app does: a web session that
+  lasts 30 days from last use and is renewed by the server. When a session
+  does end, outpost asks "Sign in now?" and carries on.
+- `N` in Desk writes a new email; `watch --api-key` follows the help desk
+  event log for bots.
+- Your own sidebar sections (`[[sidebar]]`), saved searches (`[searches]`)
+  and `[ui] mark_read = "manual"` with `:read`.
+- Readable errors for deleted items, missing permission, rate limits and
+  being offline.
+- Attachments the system would run (`.exe`, scripts, `.app`, …) are saved,
+  not opened.
+- Fixed: live updates stopped after the SDK was added (two TLS crypto
+  libraries); an empty Desk reply sent its header as the body.
+
 ## 0.1.0 — 2026-12-10
 
 First release.
