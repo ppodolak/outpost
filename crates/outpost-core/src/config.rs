@@ -155,6 +155,21 @@ pub enum LoginMethod {
     Handoff,
 }
 
+impl Profile {
+    /// A profile with everything else at its default (used by tests and tools).
+    pub fn new(api_url: &str, auth_issuer: &str, client_id: &str, login: LoginMethod) -> Self {
+        Self {
+            api_url: api_url.into(),
+            auth_issuer: auth_issuer.into(),
+            client_id: client_id.into(),
+            client_secret_command: None,
+            login,
+            api_key_command: None,
+            client_secret: None,
+        }
+    }
+}
+
 /// A profile together with the name it was selected by.
 #[derive(Debug, Clone)]
 pub struct Resolved {

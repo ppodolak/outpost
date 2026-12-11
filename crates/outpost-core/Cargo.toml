@@ -32,3 +32,5 @@ html2text = "0.17.4"
 
 [dev-dependencies]
 tempfile = "3"
+# End-to-end tests against a mock Inbox (tests/e2e.rs); test-only.
+wiremock = "0.6"
