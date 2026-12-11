@@ -2467,7 +2467,9 @@ impl App {
     }
 
     fn message_created(&mut self, m: Message) {
-        if m.author_id != self.data.me {
+        // Events ("joined the channel", calls) are shown, never announced or counted.
+        let event = m.system.is_some();
+        if m.author_id != self.data.me && !event {
             let me_tag = format!("@{}", self.user_name(&self.data.me));
             let channel = self
                 .data
@@ -2520,7 +2522,7 @@ impl App {
         let mine = m.author_id == self.data.me;
         let viewing =
             self.tab == Tab::Chat && self.current_channel().is_some_and(|c| c.id == m.channel_id);
-        if !mine && !viewing {
+        if !mine && !viewing && !event {
             let mentioned = m.mentions_me
                 || m.text
                     .contains(&format!("@{}", self.user_name(&self.data.me)));

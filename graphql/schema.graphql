@@ -232,6 +232,9 @@ type Message {
   attachments: [MessageAttachment]
   reactions: [MessageReactions]
   tags: [String]
+  linkPreview: MessageLinkPreview
+  systemMessageData: MessageSystemMessageData
+  callDetails: MessageCallDetails
 }
 
 type MessageAddReaction {
@@ -247,6 +250,35 @@ type MessageAttachment {
   size: Int
   name: String
   downloadUrl: String
+}
+
+type MessageCallDetails {
+  direction: MessageCallDirection
+  status: MessageCallStatus
+  mode: MessageCallMode
+  durationSec: Int
+}
+
+enum MessageCallDirection {
+  Incoming
+  Outgoing
+}
+
+enum MessageCallMode {
+  Video
+  Audio
+}
+
+enum MessageCallStatus {
+  Initiated
+  Ringing
+  Answered
+  Completed
+  Missed
+  Busy
+  Failed
+  Canceled
+  Voicemail
 }
 
 type MessageDeleteReaction {
@@ -272,6 +304,13 @@ input MessageEmailDetailsInput {
   cc: [String]
   bcc: [String]
   subject: String
+}
+
+type MessageLinkPreview {
+  url: String
+  title: String
+  description: String
+  siteName: String
 }
 
 type MessageList {
@@ -336,6 +375,16 @@ enum MessageStatus {
   Clicked
   Unsubscribed
   AbuseReport
+}
+
+type MessageSystemMessageData {
+  type: SystemMessageType
+  snoozeTimestamp: String
+  assigneeId: String
+  relatedIds: [String]
+  tagNames: [String]
+  emailAddresses: [String]
+  topic: String
 }
 
 enum MessageType {
@@ -463,6 +512,38 @@ type SimpleTagsType {
 enum SortDirectionEnum {
   Asc
   Desc
+}
+
+enum SystemMessageType {
+  Open
+  Close
+  Snooze
+  Assign
+  Unassign
+  AssignTeam
+  UnassignTeam
+  Default
+  AddUser
+  RemoveUser
+  AddTag
+  RemoveTag
+  UserLeave
+  UserJoin
+  MeetingStarted
+  MeetingEnded
+  MessagePinned
+  MessageUnpinned
+  AddCc
+  RemoveCc
+  MarkedAsSpam
+  MarkedAsNotSpam
+  AutoRoutedToSpamAuthFailed
+  AutoRoutedToSpamBlocked
+  AutoRestoredUnblocked
+  AiAgentClose
+  AiAgentLimitReached
+  ChannelTopicChanged
+  ReplySentToVisitorEmail
 }
 
 input TableFilterInput {

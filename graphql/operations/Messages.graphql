@@ -13,6 +13,9 @@ query Messages($conversationId: String!, $threadId: String, $limit: Int!, $previ
           reactions { emoji code owners { _id username } }
           attachments { _id name mime size downloadUrl }
           emailSubject emailDetails { from to cc mailMsgId }
+          systemMessageData { type snoozeTimestamp assigneeId relatedIds tagNames emailAddresses topic }
+          callDetails { status direction mode durationSec }
+          linkPreview { url title description siteName }
         }
       }
       pageInfo { prevCursor nextCursor hasNextPage hasPrevPage messagesLimitOccured }

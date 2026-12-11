@@ -1264,7 +1264,12 @@ mod tests {
             assert!(keys(&channel).contains(&k.to_owned()), "channel lacks {k}");
         }
         assert_eq!(channel["kind"], "channel");
-        let message = to_json(&snap.messages["backend"][7]);
+        let message = to_json(
+            snap.messages["backend"]
+                .iter()
+                .find(|m| m.id == "b7")
+                .unwrap(),
+        );
         for k in [
             "attachments",
             "author_id",

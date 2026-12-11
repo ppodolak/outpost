@@ -157,6 +157,8 @@ pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
         edited: m["status"] == "Edited",
         pinned: m["isPinned"] == true,
         reminder: None,
+        system: system_note(m),
+        link: link_preview(&m["linkPreview"]),
         mentions_me: false,
     }
 }
@@ -211,6 +213,135 @@ pub fn ticket(c: &Value) -> Ticket {
     }
 }
 
+/// Local "Dec 12 09:00" for an ISO time or epoch milliseconds.
+fn when_text(v: &Value) -> String {
+    let t = ts(v);
+    jiff::Timestamp::from_second(t)
+        .map(|x| {
+            x.to_zoned_datetime(jiff::tz::TimeZone::system())
+                .strftime("%b %-d %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
+/// What a `System` or `VideoCall` message says, worded like Inbox's web app.
+pub fn system_note(m: &Value) -> Option<SystemNote> {
+    let note = |text: &str, people: Vec<Id>, actor: bool| SystemNote {
+        text: text.to_owned(),
+        people,
+        actor,
+    };
+    if m["type"] == "VideoCall" {
+        let c = &m["callDetails"];
+        let mins = c["durationSec"].as_u64().map(|s| s.div_ceil(60));
+        let text = match (c["status"].as_str().unwrap_or(""), mins) {
+            ("Missed" | "NoAnswer" | "Declined", _) => "📞 missed call".to_owned(),
+            ("Failed", _) => "📞 call failed".to_owned(),
+            (_, Some(m)) if m > 0 => format!("📞 call · {m} min"),
+            _ => "📞 started a call".to_owned(),
+        };
+        return Some(note(&text, vec![], true));
+    }
+    if m["type"] != "System" {
+        return None;
+    }
+    let d = &m["systemMessageData"];
+    let ids = |v: &Value| {
+        v.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let list = |v: &Value| ids(v).join(", ");
+    let one = |v: &Value| opt(v).into_iter().collect::<Vec<_>>();
+    Some(match d["type"].as_str().unwrap_or("") {
+        "Open" => note("reopened the conversation", vec![], true),
+        "Close" => note("closed the conversation", vec![], true),
+        "Snooze" => note(
+            &format!(
+                "snoozed the conversation until {}",
+                when_text(&d["snoozeTimestamp"])
+            ),
+            vec![],
+            true,
+        ),
+        "Assign" => note(
+            "assigned the conversation to {}",
+            one(&d["assigneeId"]),
+            true,
+        ),
+        "Unassign" => note("unassigned the conversation", vec![], true),
+        "AssignTeam" => note("assigned the conversation to a team", vec![], true),
+        "UnassignTeam" => note("unassigned the conversation from its team", vec![], true),
+        "AddUser" => note("added {} to the channel", ids(&d["relatedIds"]), true),
+        "RemoveUser" => note("removed {} from the channel", ids(&d["relatedIds"]), true),
+        "UserJoin" => note("joined the channel", vec![], true),
+        "UserLeave" => note("left the channel", vec![], true),
+        "MeetingStarted" => note("📞 started a meeting", vec![], true),
+        "MeetingEnded" => note("📞 meeting ended", vec![], false),
+        "MessagePinned" => note("pinned a message", vec![], true),
+        "MessageUnpinned" => note("unpinned a message", vec![], true),
+        "AddTag" => note(&format!("added tag {}", list(&d["tagNames"])), vec![], true),
+        "RemoveTag" => note(
+            &format!("removed tag {}", list(&d["tagNames"])),
+            vec![],
+            true,
+        ),
+        "AddCc" => note(
+            &format!("added {} to Cc", list(&d["emailAddresses"])),
+            vec![],
+            true,
+        ),
+        "RemoveCc" => note(
+            &format!("removed {} from Cc", list(&d["emailAddresses"])),
+            vec![],
+            true,
+        ),
+        "MarkedAsSpam" => note("marked this conversation as spam", vec![], true),
+        "MarkedAsNotSpam" => note("marked this conversation as not spam", vec![], true),
+        "AutoRoutedToSpamAuthFailed" => note(
+            "Moved to spam: the sender failed authentication",
+            vec![],
+            false,
+        ),
+        "AutoRoutedToSpamBlocked" => note("Moved to spam: the sender is blocked", vec![], false),
+        "AutoRestoredUnblocked" => note(
+            "Restored from spam: the sender was unblocked",
+            vec![],
+            false,
+        ),
+        "AiAgentClose" => note("closed the conversation (AI agent)", vec![], true),
+        "AiAgentLimitReached" => note(
+            "AI agent didn't reply: this month's limit is used up",
+            vec![],
+            false,
+        ),
+        "ChannelTopicChanged" => match opt(&d["topic"]) {
+            Some(t) => note(&format!("changed the topic to “{t}”"), vec![], true),
+            None => note("removed the topic", vec![], true),
+        },
+        "ReplySentToVisitorEmail" => note("sent the reply to the visitor's email", vec![], true),
+        _ => note(
+            &opt(&m["content"]).unwrap_or_else(|| "updated the conversation".into()),
+            vec![],
+            true,
+        ),
+    })
+}
+
+fn link_preview(v: &Value) -> Option<LinkPreview> {
+    let url = opt(&v["url"])?;
+    Some(LinkPreview {
+        url,
+        title: opt(&v["title"]),
+        description: opt(&v["description"]),
+        site: opt(&v["siteName"]),
+    })
+}
+
 pub fn ticket_message(m: &Value) -> TicketMessage {
     let note = m["type"] == "Note";
     let list = |v: &Value| {
@@ -222,6 +353,7 @@ pub fn ticket_message(m: &Value) -> TicketMessage {
             .collect::<Vec<_>>()
     };
     TicketMessage {
+        system: system_note(m),
         id: s(&m["_id"]),
         outgoing: m["type"] == "EmailOut",
         to: list(&m["emailDetails"]["to"]),
@@ -282,6 +414,8 @@ fn chat_channel(
 // ---- Socket events ------------------------------------------------------------
 
 /// What a socket event asks the live backend to do.
+// Short-lived, one at a time: the size of the Event variant does not matter.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug)]
 pub enum Decoded {
     Event(Event),
@@ -297,6 +431,10 @@ pub enum Decoded {
     RefreshChannels,
     /// An admin changed the organisation's emoji.
     RefreshEmoji,
+    /// A message arrived whose content is only in the history (system messages).
+    RefetchLatest {
+        channel_id: Id,
+    },
     Pinned {
         channel_id: Id,
         message_id: Id,
@@ -364,6 +502,10 @@ pub fn decode(
                             mentions_me: mentions_me && action == "CreateMessage",
                         }];
                     }
+                    // The event leaves out what a system message says; the history has it.
+                    if msg["type"] == "System" && action == "CreateMessage" {
+                        return vec![Decoded::RefetchLatest { channel_id: conv }];
+                    }
                     let m = Message {
                         id: s(&msg["id"]),
                         channel_id: conv,
@@ -384,6 +526,8 @@ pub fn decode(
                         edited: action == "MessageEdited",
                         pinned: false,
                         reminder: None,
+                        system: system_note(msg),
+                        link: link_preview(&msg["linkPreview"]),
                         mentions_me: mentions_me && action == "CreateMessage",
                     };
                     if m.id.is_empty() {
@@ -552,7 +696,7 @@ impl Live {
             for m in msgs
                 .into_iter()
                 .skip(unread)
-                .filter(|m| m.author_id != self.me)
+                .filter(|m| m.author_id != self.me && m.system.is_none())
             {
                 let direct = c.kind == ChannelKind::Direct;
                 if !direct && !tags.iter().any(|t| m.text.contains(t.as_str())) {
@@ -1577,6 +1721,24 @@ impl Live {
                 }
                 Ok(out)
             }
+            Decoded::RefetchLatest { channel_id } => {
+                let mut page: Vec<Message> = self
+                    .history(&channel_id, None)
+                    .await?
+                    .iter()
+                    .map(|m| message(m, &channel_id, &self.me))
+                    .collect();
+                page.sort_by_key(|m| m.at);
+                let list = self.state.messages.entry(channel_id).or_default();
+                let mut out = Vec::new();
+                for m in page.into_iter().filter(|m| m.thread_root.is_none()) {
+                    if !list.iter().any(|x| x.id == m.id) {
+                        list.push(m.clone());
+                        out.push(Event::MessageCreated(m));
+                    }
+                }
+                Ok(out)
+            }
             Decoded::RefreshEmoji => {
                 let names = self.custom_emoji().await;
                 self.state.custom_emoji = names.clone();
@@ -1914,6 +2076,56 @@ mod tests {
             )[..],
             [Decoded::RefreshEmoji]
         ));
+
+        // System messages and calls read like the web app; the socket refetches system messages.
+        let sys = |kind: &str, extra: serde_json::Value| {
+            let mut d = json!({"type": kind});
+            d.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            system_note(&json!({"type": "System", "systemMessageData": d})).unwrap()
+        };
+        assert_eq!(sys("Close", json!({})).text, "closed the conversation");
+        let assign = sys("Assign", json!({"assigneeId": "u7"}));
+        assert_eq!(
+            (assign.text.as_str(), assign.people.as_slice()),
+            ("assigned the conversation to {}", &["u7".to_owned()][..])
+        );
+        assert_eq!(
+            sys("AddTag", json!({"tagNames": ["vip", "billing"]})).text,
+            "added tag vip, billing"
+        );
+        assert!(!sys("AutoRoutedToSpamBlocked", json!({})).actor);
+        let call = system_note(
+            &json!({"type": "VideoCall", "callDetails": {"status": "Ended", "durationSec": 125}}),
+        )
+        .unwrap();
+        assert_eq!(call.text, "📞 call · 3 min");
+        assert!(system_note(&json!({"type": "Chat"})).is_none());
+        let live = decode(
+            "ConversationUpdated",
+            &[
+                json!("c1"),
+                json!({"id": "s1", "type": "System"}),
+                json!("CreateMessage"),
+            ],
+            "me",
+            none,
+        );
+        assert!(matches!(&live[..], [Decoded::RefetchLatest { channel_id }] if channel_id == "c1"));
+        let linked = decode(
+            "ConversationUpdated",
+            &[
+                json!("c1"),
+                json!({"id": "l1", "from": "u2", "content": "see https://x.io", "linkPreview": {"url": "https://x.io", "title": "X"}}),
+                json!("CreateMessage"),
+            ],
+            "me",
+            none,
+        );
+        assert!(
+            matches!(&linked[..], [Decoded::Event(Event::MessageCreated(m))] if m.link.as_ref().is_some_and(|l| l.title.as_deref() == Some("X")))
+        );
 
         // Errors read as what to do, with the right exit code.
         assert!(

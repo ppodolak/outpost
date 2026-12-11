@@ -564,8 +564,36 @@ fn message_lines(
                 dim(),
             ));
         }
+        // An event ("closed the conversation", a call): one quiet line of its own.
+        if let Some(note) = &m.system {
+            let first = lines.len();
+            let marker = if selected == Some(i) {
+                Span::styled("▌", fg(ACCENT))
+            } else {
+                Span::raw(" ")
+            };
+            lines.push(Line::from(vec![
+                marker,
+                Span::styled(
+                    format!(
+                        " · {} · {}",
+                        truncate(
+                            &system_sentence(app, note, &m.author_id),
+                            body_w.saturating_sub(12)
+                        ),
+                        clock(m.at)
+                    ),
+                    dim().add_modifier(Modifier::ITALIC),
+                ),
+            ]));
+            ranges.push((first, lines.len()));
+            prev = Some(m);
+            continue;
+        }
         let grouped = !new_day
-            && prev.is_some_and(|p| p.author_id == m.author_id && m.at - p.at < GROUP_GAP_SECS)
+            && prev.is_some_and(|p| {
+                p.author_id == m.author_id && p.system.is_none() && m.at - p.at < GROUP_GAP_SECS
+            })
             && !(in_thread && i == 1);
         if !grouped && prev.is_some() && !new_day {
             lines.push(Line::raw(""));
@@ -591,6 +619,9 @@ fn message_lines(
         for mut line in markdown::render(&m.text, body_w, &me_tag) {
             line.spans.insert(0, Span::raw("  "));
             lines.push(line);
+        }
+        if let Some(l) = &m.link {
+            lines.extend(link_preview_lines(l, body_w));
         }
         for a in &m.attachments {
             // Only emoji with default emoji presentation: terminals agree they are 2 wide (ADR-0015).
@@ -662,6 +693,74 @@ fn message_lines(
         prev = Some(m);
     }
     (lines, ranges, slots)
+}
+
+/// "Anna closed the conversation", with people's names filled in.
+pub fn system_sentence(app: &App, note: &outpost_core::model::SystemNote, author: &str) -> String {
+    let mut text = note.text.clone();
+    if text.contains("{}") {
+        let names: Vec<&str> = note.people.iter().map(|id| app.user_name(id)).collect();
+        let names = if names.is_empty() {
+            "someone".to_owned()
+        } else {
+            names.join(", ")
+        };
+        text = text.replacen("{}", &names, 1);
+    }
+    if note.actor {
+        let who = app.user_name(author);
+        let who = if who.is_empty() { "Someone" } else { who };
+        format!("{who} {}", clean(&text))
+    } else {
+        clean(&text)
+    }
+}
+
+/// The card under a message with a link: site and title, then the description.
+fn link_preview_lines(l: &outpost_core::model::LinkPreview, width: usize) -> Vec<Line<'static>> {
+    let bar = || Span::styled("  ▎ ", fg(ACCENT));
+    let w = width.saturating_sub(4);
+    let mut out = Vec::new();
+    let head = match (&l.site, &l.title) {
+        (Some(site), Some(title)) => format!("{site} · {title}"),
+        (None, Some(title)) => title.clone(),
+        (Some(site), None) => site.clone(),
+        (None, None) => l.url.clone(),
+    };
+    out.push(Line::from(vec![
+        bar(),
+        Span::styled(truncate(&clean(&head), w), bold()),
+    ]));
+    if let Some(d) = l
+        .description
+        .as_deref()
+        .map(clean)
+        .filter(|d| !d.is_empty())
+    {
+        for line in textwrap_lines(&d, w).into_iter().take(2) {
+            out.push(Line::from(vec![bar(), Span::styled(line, dim())]));
+        }
+    }
+    out
+}
+
+/// Plain word wrap for short preview text.
+fn textwrap_lines(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    for word in text.split_whitespace() {
+        if !cur.is_empty() && cur.width() + 1 + word.width() > width {
+            out.push(std::mem::take(&mut cur));
+        }
+        if !cur.is_empty() {
+            cur.push(' ');
+        }
+        cur.push_str(word);
+    }
+    if !cur.is_empty() {
+        out.push(cur);
+    }
+    out
 }
 
 /// Bottom-anchored scroll that keeps the selected message visible.
@@ -1036,6 +1135,18 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect) {
         ),
     ])];
     for m in &t.messages {
+        // Status changes, assignments and tags: one quiet line, like the web app.
+        if let Some(note) = &m.system {
+            lines.push(Line::styled(
+                format!(
+                    "· {} · {}",
+                    system_sentence(app, note, &m.from),
+                    clock(m.at)
+                ),
+                dim().add_modifier(Modifier::ITALIC),
+            ));
+            continue;
+        }
         lines.push(Line::raw(""));
         let (who, style) = if m.note {
             (format!("{} · internal note", m.from), fg(Color::Yellow))
@@ -1519,6 +1630,32 @@ mod render_tests {
         println!("=== chat\n{}", screen_with(&app, 96, 26, false));
         app.apply(Action::GoTab(Tab::Desk));
         println!("=== desk\n{}", screen_with(&app, 96, 22, false));
+    }
+
+    #[test]
+    fn events_and_link_previews_render() {
+        let mut app = demo_app();
+        app.apply(Action::GoTab(Tab::Chat));
+        let shown = screen_with(&app, 120, 60, false);
+        assert!(shown.contains("· kasia joined the channel ·"), "{shown}");
+        assert!(
+            shown.contains("Team wiki · Socket reconnects: runbook"),
+            "{shown}"
+        );
+        // Events are not counted or announced.
+        let mut m = app.data.messages["backend"][0].clone();
+        m.id = "ev".into();
+        m.author_id = "anna".into();
+        m.text = String::new();
+        m.system = Some(outpost_core::model::SystemNote {
+            text: "joined the channel".into(),
+            people: vec![],
+            actor: true,
+        });
+        m.channel_id = "dm-anna".into();
+        let before = app.notices.len();
+        app.on_event(outpost_core::model::Event::MessageCreated(m));
+        assert_eq!(app.notices.len(), before);
     }
 
     #[test]

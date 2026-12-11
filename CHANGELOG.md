@@ -6,6 +6,12 @@
   closes, snoozes, reopens or assigns them all in one request; the status bar
   says how many succeeded and why any failed. `desk set ID ID … --status …`
   from scripts.
+- System messages read like the web app, as one quiet line: "Anna closed
+  the conversation", "assigned the conversation to Piotr", "joined the
+  channel", tag and Cc changes, spam moves, topic changes. They never notify
+  or count as unread.
+- Video calls show as "📞 call · 12 min" or "📞 missed call".
+- Link previews: site, title and description under a message with a link.
 - Updated libraries (toml 1.x, sha2, getrandom, tokio-tungstenite).
 
 ## 0.3.0 — 2026-12-11

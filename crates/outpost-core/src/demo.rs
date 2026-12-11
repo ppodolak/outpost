@@ -45,6 +45,8 @@ fn msg(id: &str, channel: &str, author: &str, at: i64, text: &str) -> Message {
         edited: false,
         pinned: false,
         reminder: None,
+        system: None,
+        link: None,
         mentions_me: false,
     }
 }
@@ -162,6 +164,20 @@ pub fn snapshot(now: i64) -> Snapshot {
             url: None,
         },
     ];
+    backend[6].link = Some(LinkPreview {
+        url: "https://wiki.example/runbooks/socket".into(),
+        title: Some("Socket reconnects: runbook".into()),
+        description: Some("What to check when clients reconnect in waves, and how backoff with jitter spreads them out.".into()),
+        site: Some("Team wiki".into()),
+    });
+    // Events read as one quiet line.
+    let mut joined = msg("b5j", "backend", "kasia", now - 30 * min, "");
+    joined.system = Some(SystemNote {
+        text: "joined the channel".into(),
+        people: vec![],
+        actor: true,
+    });
+    backend.insert(5, joined);
     let mut r1 = msg("b4r1", "backend", "piotr", now - 40 * min, "which doc?");
     r1.thread_root = Some("b4".into());
     let mut r2 = msg(
@@ -241,6 +257,15 @@ pub fn snapshot(now: i64) -> Snapshot {
                     now - 15 * min,
                     "got 5 min for a call about the socket numbers?",
                 ),
+                {
+                    let mut call = msg("d3", "dm-anna", "anna", now - 9 * min, "");
+                    call.system = Some(SystemNote {
+                        text: "📞 call · 4 min".into(),
+                        people: vec![],
+                        actor: true,
+                    });
+                    call
+                },
             ],
         ),
         (

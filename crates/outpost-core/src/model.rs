@@ -81,9 +81,39 @@ pub struct Message {
     /// Your reminder on this message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reminder: Option<Reminder>,
+    /// Something that happened rather than something said: "closed the
+    /// conversation", "joined the channel", a video call.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<SystemNote>,
+    /// The page a link in the message points to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<LinkPreview>,
     /// The author @mentioned you (or @all). Known from live events only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mentions_me: bool,
+}
+
+/// An event line, read as "<author> <text>", or `text` alone when `actor`
+/// is false. `{}` in `text` stands for the people in `people`, by user id.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SystemNote {
+    pub text: String,
+    #[serde(default)]
+    pub people: Vec<Id>,
+    #[serde(default = "yes")]
+    pub actor: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkPreview {
+    pub url: String,
+    pub title: Option<String>,
+    pub description: Option<String>,
+    pub site: Option<String>,
 }
 
 /// "Remind me about this message" (yours only; Inbox keeps it per user).
@@ -166,6 +196,9 @@ pub struct TicketMessage {
     /// Tag ids on this message (Inbox tags messages, not conversations).
     #[serde(default)]
     pub tags: Vec<Id>,
+    /// A status change, assignment or tag change rather than an email.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<SystemNote>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

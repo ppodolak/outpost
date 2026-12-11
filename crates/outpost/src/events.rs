@@ -45,7 +45,7 @@ pub fn kinds(e: &Event, snap: &Snapshot) -> Vec<&'static str> {
     match e {
         Event::MessageCreated(m) => {
             let mut k = vec!["message.created"];
-            if m.author_id != me {
+            if m.author_id != me && m.system.is_none() {
                 let name = snap.users.get(me).map(|u| u.name.as_str()).unwrap_or(me);
                 if snap
                     .channels
