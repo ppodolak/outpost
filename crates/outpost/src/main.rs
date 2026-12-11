@@ -342,7 +342,14 @@ async fn run(cli: Cli) -> Result<()> {
                     image = tui::media::download(&api, &a).await.ok();
                 }
             }
-            println!("{}", if image.is_some() { "with your picture" } else { "without a picture (not signed in, or no avatar)" });
+            println!(
+                "{}",
+                if image.is_some() {
+                    "with your picture"
+                } else {
+                    "without a picture (not signed in, or no avatar)"
+                }
+            );
             let n = tui::notify::Notice {
                 title: "Anna · #general".into(),
                 subtitle: "mentioned you (test from outpost)".into(),

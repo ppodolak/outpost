@@ -150,7 +150,9 @@ fn file_url(path: &std::path::Path) -> String {
     let mut out = String::from("file://");
     for b in path.to_string_lossy().bytes() {
         match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'/' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
             _ => out.push_str(&format!("%{b:02X}")),
         }
     }
@@ -290,6 +292,9 @@ mod url_tests {
     #[test]
     fn content_image_is_a_file_url() {
         let p = std::path::Path::new("/Users/me/Library/Application Support/outpost/avatar-u1");
-        assert_eq!(super::file_url(p), "file:///Users/me/Library/Application%20Support/outpost/avatar-u1");
+        assert_eq!(
+            super::file_url(p),
+            "file:///Users/me/Library/Application%20Support/outpost/avatar-u1"
+        );
     }
 }
