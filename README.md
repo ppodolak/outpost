@@ -28,16 +28,21 @@
 - **Built for the keyboard.** Vim-style keys you can remap, a fuzzy command
   palette (`ctrl-k`), and hints that show what a prefix key can do next.
 - **Looks right in a terminal.** Markdown with highlighted code, inline images
-  and GIFs (kitty, iTerm2, sixel, or half-blocks), threads, reactions, typing
-  and presence, HTML email shown as clean text.
-- **Help desk at full speed.** Triage longest-waiting first, reply and
-  reply-all with an editable To/Cc/Bcc header, forward, new email, internal
-  notes, tags, status and assignment. Every outgoing email asks before it sends.
+  and GIFs that play (kitty, iTerm2, sixel, or half-blocks; click to open full
+  size), link previews, threads, reactions, typing and presence, HTML email as
+  clean text, your AI teammate's tables, figures and charts, and Jira tickets
+  drafted from messages.
+- **Help desk at full speed.** Email, live chat (💬) and SMS (📱) in one
+  queue, longest-waiting first. Reply in the customer's channel, reply-all
+  with an editable To/Cc/Bcc header, forward, new email, internal notes, tags,
+  snooze until a time, and bulk actions on many conversations at once. Every
+  outgoing reply asks before it sends.
 - **Scriptable.** Every action has a subcommand with `--json`. `outpost watch`
   streams live events as JSON lines, and hooks run your programs when
   something happens.
 - **Stays out of the way.** Desktop notifications with the sender and their
-  picture, quiet hours and do not disturb, drafts kept per conversation, and an
+  picture that follow your Inbox settings per conversation (all, mentions,
+  muted), quiet hours and do not disturb, drafts kept per conversation, and an
   offline outbox that sends when you're back.
 - **One small binary.** Static on Linux; credentials live in the system
   keychain (Keychain, Secret Service, Windows Credential Manager).
@@ -193,7 +198,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 
 | Key | |
 |---|---|
-| `r` · `R` · `n` | reply · reply-all · internal note (in `$EDITOR`, then confirm) |
+| `r` · `R` · `n` | reply · reply-all · internal note (in `$EDITOR`, then confirm); live chat 💬 and SMS 📱 replies are plain text in the same channel |
 | `F` · `N` | forward the last email · new email |
 | `c` · `s` · `O` · `A` | close · snooze until… (`2h`, `tomorrow`, `14:30`) · reopen · assign to me |
 | `x`, then `c` `s` `O` `A` | mark several conversations (`✓`), then change them all at once · `esc` clears the marks |
@@ -270,6 +275,8 @@ Everything is optional. The file is `~/.config/outpost/config.toml`, or
 [ui]
 theme = "light"             # default, light, high-contrast, or your own
 mark_read = "manual"        # default "open": opening a channel marks it read
+mouse = false               # default true: click images, scroll with the wheel
+update_check = false        # default true: say when a newer outpost is out
 
 [notifications]
 quiet_hours = "22:00-08:00"
@@ -295,9 +302,13 @@ yellow = "214"    # a 256-colour index, a name, or #rrggbb
 `NO_COLOR` turns colours off. `OUTPOST_IMAGES` picks how images are drawn:
 `auto`, `kitty`, `sixel`, `iterm2`, `blocks` or `off`.
 
-**Notifications** cover mentions, DMs, replies to your threads, assignments
-and due reminders. The title shows who and where, and the body shows the start
-of the message. They're skipped while the conversation is on screen. On macOS
+**Notifications** follow your Inbox settings for each conversation: muted ones
+never notify, "all" ones for every message, and the default, "mentions", for
+@mentions, DMs and replies to your threads (change it with `:notify`). Help
+desk assignments and due reminders notify too, and "pause notifications" in
+Inbox silences everything. The title shows who and where, and the body shows
+the start of the message. They're skipped while the conversation is on
+screen. On macOS
 the sender's picture appears through `terminal-notifier`, which the Homebrew
 formula installs; Linux uses `notify-send`. `outpost debug notify` sends a test.
 
@@ -324,6 +335,7 @@ one is needed, comes from `OUTPOST_CLIENT_SECRET`, `client_secret_command` or
 | The Inbox app opens during sign-in and nothing happens | It took the one-time link. Sign in through Safari: `BROWSER="open -a Safari" outpost login`. |
 | "your Inbox session has ended" | Answer **Y** to "Sign in now?" (or run `outpost login`); see [How sign-in works](#how-sign-in-works). |
 | The client stays empty after signing in | An older outpost may be first on your PATH: check `outpost --version` and `brew upgrade ppodolak/tap/outpost`. |
+| Can't select text with the mouse | outpost takes clicks for images and the wheel for scrolling. Hold Shift (Option/Alt in some Mac terminals) while dragging, or set `[ui] mouse = false`. |
 | No notifications | Run `outpost debug notify`, then allow **terminal-notifier** (or Script Editor) in System Settings → Notifications. |
 | Something looks off | `outpost debug token` shows the session's claims; `outpost debug socket` prints raw live events. |
 

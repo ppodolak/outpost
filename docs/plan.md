@@ -1,8 +1,8 @@
 # outpost — implementation plan
 
-- **Status:** M0 in progress
-- **Date:** 2026-12-09
-- **Decisions:** `docs/adr/` (0001–0013)
+- **Status:** M0–M6 and the post-MVP milestones done; 0.5.0 released; M7 (v1.0) in progress
+- **Date:** 2026-12-09 (updated 2026-12-11)
+- **Decisions:** `docs/adr/` (0001–0022)
 
 Each milestone ends in something a person can use. A milestone is done when
 its acceptance checks pass on macOS and Linux in CI and by hand against a
@@ -167,6 +167,17 @@ run `outpost login`.
 ## M7 — v1.0 release
 
 Prod settings (P3), CHANGELOG, tag `v1.0.0`.
+
+**Status (2026-12-11):** production sign-in works (ADR-0021, ADR-0022);
+releases 0.1–0.5 published for macOS, Linux and Windows with Homebrew and
+installer scripts; an end-to-end suite against a mock Inbox runs in CI on all
+three OSes. Left before tagging 1.0:
+
+- A stretch of daily use on production by the maintainer, fixing what comes up.
+- Sign-in and the full-screen client tried by hand on Linux and Windows (the
+  link handler, ADR-0022, is build-checked only there).
+- Optional: signed macOS builds (Apple Developer ID), so the keychain stops
+  asking again after each upgrade.
 
 ## Post-MVP milestones (ADR-0013), suggested order
 
