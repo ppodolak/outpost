@@ -1,7 +1,7 @@
 # outpost
 
 **Inbox in your terminal.** Team chat and the shared help desk in one fast,
-keyboard-driven client for macOS and Linux, with a scriptable command line
+keyboard-driven client for macOS, Linux and Windows, with a scriptable command line
 next to it.
 
 [![CI](https://github.com/ppodolak/outpost/actions/workflows/ci.yml/badge.svg)](https://github.com/ppodolak/outpost/actions/workflows/ci.yml)
@@ -54,11 +54,11 @@ next to it.
   picture, quiet hours and do not disturb, drafts kept per conversation, and an
   offline outbox that sends when you're back.
 - **One small binary.** Static on Linux; credentials live in the system
-  keychain.
+  keychain (Keychain, Secret Service, Windows Credential Manager).
 
 ## Install
 
-macOS and Linux, Apple Silicon / arm64 and x86_64:
+macOS and Linux (Apple Silicon / arm64 and x86_64), and Windows (x86_64):
 
 ```sh
 brew install ppodolak/tap/outpost
@@ -68,6 +68,12 @@ Or the installer script, which puts `outpost` in `~/.local/bin`:
 
 ```sh
 curl -LsSf https://github.com/ppodolak/outpost/releases/latest/download/outpost-installer.sh | sh
+```
+
+On Windows, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -c "irm https://github.com/ppodolak/outpost/releases/latest/download/outpost-installer.ps1 | iex"
 ```
 
 Or from source, with Rust installed:

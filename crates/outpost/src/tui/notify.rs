@@ -1,5 +1,6 @@
 //! Desktop notifications (ADR-0013): macOS Notification Center through
-//! `osascript`, `notify-send` on Linux, the terminal bell otherwise, or the
+//! `osascript`, `notify-send` on Linux, a PowerShell toast on Windows, the
+//! terminal bell otherwise, or the
 //! user's own command. Programs get argv, never a shell line.
 
 use std::io::Write;
@@ -83,12 +84,64 @@ fn command_with(n: &Notice, custom: Option<&[String]>, pictures: bool) -> Option
         );
         return Some(vec!["osascript".into(), "-e".into(), script]);
     }
+    if cfg!(windows) {
+        return Some(windows_toast(&full_title, &n.body, image.as_deref()));
+    }
     on_path("notify-send").then(|| {
         let mut v = vec!["notify-send".into(), "--app-name=outpost".into()];
         v.extend(image.map(|i| format!("--icon={i}")));
         v.extend([full_title, n.body.clone()]);
         v
     })
+}
+
+/// A Windows toast through PowerShell's WinRT access, shown under PowerShell's
+/// app id. Every value goes in as base64, so no text can escape the script.
+fn windows_toast(title: &str, body: &str, image: Option<&str>) -> Vec<String> {
+    use base64::Engine;
+    let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s.as_bytes());
+    let decode = |var: &str, s: &str| {
+        format!(
+            "${var}=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('{}'));",
+            b64(s)
+        )
+    };
+    let template = if image.is_some() {
+        "ToastImageAndText02"
+    } else {
+        "ToastText02"
+    };
+    let mut script = String::new();
+    script.push_str(&decode("t", title));
+    script.push_str(&decode("b", body));
+    script.push_str(
+        "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;",
+    );
+    script.push_str(&format!(
+        "$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::{template});"
+    ));
+    script.push_str(
+        "$n=$x.GetElementsByTagName('text');$n.Item(0).AppendChild($x.CreateTextNode($t))|Out-Null;\
+         $n.Item(1).AppendChild($x.CreateTextNode($b))|Out-Null;",
+    );
+    if let Some(img) = image {
+        script.push_str(&decode("i", img));
+        script.push_str("$x.GetElementsByTagName('image').Item(0).SetAttribute('src',$i);");
+    }
+    script.push_str(
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier(\
+         '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe')\
+         .Show([Windows.UI.Notifications.ToastNotification]::new($x))",
+    );
+    [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        &script,
+    ]
+    .map(String::from)
+    .into()
 }
 
 /// Shows the notice without blocking the UI.
@@ -152,6 +205,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn delivery_runs_the_custom_command() {
         let out = std::env::temp_dir().join(format!("outpost-notify-{}", std::process::id()));
         let script = format!("printf '%s|%s' \"$1\" \"$2\" > '{}'", out.display());
@@ -194,5 +248,26 @@ mod tests {
         };
         let argv = command_for(&n, Some(&["my-notify".to_owned(), "--urgent".to_owned()])).unwrap();
         assert_eq!(argv, vec!["my-notify", "--urgent", "t", "b; rm -rf ~"]);
+    }
+}
+
+#[cfg(test)]
+mod windows_toast_tests {
+    #[test]
+    fn toast_text_cannot_break_out_of_the_script() {
+        let argv = super::windows_toast(
+            "anna'); rm -rf ~; ('",
+            "hi \"there\" $env:PATH",
+            Some("C:\\x\\a.png"),
+        );
+        assert_eq!(argv[0], "powershell");
+        let script = &argv[4];
+        // Only base64 reaches the script: none of the raw text does.
+        assert!(
+            !script.contains("rm -rf")
+                && !script.contains("$env:PATH")
+                && !script.contains("a.png")
+        );
+        assert!(script.contains("ToastImageAndText02"));
     }
 }

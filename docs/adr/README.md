@@ -26,3 +26,4 @@ ADR that supersedes the old one; accepted ADRs are not rewritten.
 | [0018](0018-sign-in-through-inbox-handoff.md) | Sign in through Inbox's browser hand-off when authentik tokens are unusable | accepted |
 | [0019](0019-forward-and-new-email-through-public-api.md) | Forward and new email through Inbox's public API and its official SDK | accepted |
 | [0021](0021-stay-signed-in-with-the-desktop-session.md) | Stay signed in with Inbox's web session, as the desktop app does | accepted |
+| [0020](0020-windows-support.md) | Support Windows | accepted |

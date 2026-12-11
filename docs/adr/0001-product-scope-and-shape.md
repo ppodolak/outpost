@@ -27,7 +27,7 @@ mail-only, and either full-screen or command-only.
    the same core library; the TUI is a consumer of the core, not its owner.
 3. **Standalone public repository**, own release cycle, talks to Inbox only
    over the network. It uses no Inbox source code or packages.
-4. **POSIX only:** macOS and Linux (x86_64, aarch64). Windows is out of scope;
+4. **POSIX only** (superseded by ADR-0020, which adds Windows): macOS and Linux (x86_64, aarch64). Windows is out of scope;
    code may use Unix-only APIs (signals, `$EDITOR`, `open`/`xdg-open`, 0600
    file modes) without abstraction layers.
 5. **Name:** `outpost` (binary, crate, config directory).

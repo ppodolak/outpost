@@ -333,6 +333,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[cfg(unix)]
     async fn hooks_get_the_event_on_stdin_and_time_out() {
         let out = std::env::temp_dir().join(format!("outpost-hook-{}", std::process::id()));
         let argv = vec![

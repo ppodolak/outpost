@@ -433,10 +433,14 @@ async fn logout(r: &Resolved, forget_secret: bool) -> Result<()> {
     Ok(())
 }
 
-/// Reads the secret without echo. POSIX only: toggles echo with `stty`.
+/// Reads the secret without echo (`stty` on Unix; Windows shows what you type).
 fn prompt_secret(profile: &str) -> Result<String> {
     let stdin = std::io::stdin();
-    let tty = stdin.is_terminal();
+    let tty = stdin.is_terminal() && cfg!(unix);
+    if stdin.is_terminal() && !tty {
+        eprint!("OIDC client secret for profile `{profile}` (input is visible): ");
+        std::io::stderr().flush()?;
+    }
     if tty {
         eprint!("OIDC client secret for profile `{profile}` (input hidden): ");
         std::io::stderr().flush()?;
