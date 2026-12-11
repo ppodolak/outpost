@@ -43,6 +43,9 @@ pub struct Channel {
     /// An AI teammate's home channel: write here to ask it.
     #[serde(default)]
     pub agent: bool,
+    /// Direct messages: the other person's user id (their status, picture).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<Id>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

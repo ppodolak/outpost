@@ -28,6 +28,8 @@ fn channel(id: &str, name: &str, kind: ChannelKind, unread: u32, mentions: u32) 
         unread,
         mentions,
         agent: false,
+        // Demo DMs are named after the person, whose id is the same name.
+        peer: (kind == ChannelKind::Direct).then(|| name.into()),
     }
 }
 

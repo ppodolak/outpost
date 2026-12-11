@@ -495,10 +495,10 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
                 ChannelKind::Channel if c.agent => ("✦".to_owned(), fg(Color::Magenta)),
                 ChannelKind::Channel => ("#".to_owned(), dim()),
                 ChannelKind::Direct => {
-                    let p = app
-                        .data
-                        .users
-                        .get(&c.name)
+                    let p = c
+                        .peer
+                        .as_ref()
+                        .and_then(|id| app.data.users.get(id))
                         .map(|u| u.presence)
                         .unwrap_or(Presence::Offline);
                     let (d, s) = presence_dot(p);
@@ -1662,6 +1662,35 @@ mod render_tests {
         println!("=== chat\n{}", screen_with(&app, 96, 26, false));
         app.apply(Action::GoTab(Tab::Desk));
         println!("=== desk\n{}", screen_with(&app, 96, 22, false));
+    }
+
+    #[test]
+    fn dm_status_dot_follows_the_person_not_the_name() {
+        use outpost_core::model::{Presence, User};
+        let mut app = demo_app();
+        // Live data: the DM is named after the person; the status is stored by user id.
+        let dm = app
+            .data
+            .channels
+            .iter_mut()
+            .find(|c| c.id == "dm-piotr")
+            .unwrap();
+        dm.name = "Piotr Nowak".into();
+        dm.peer = Some("u42".into());
+        app.data.users.insert(
+            "u42".into(),
+            User {
+                id: "u42".into(),
+                name: "Piotr Nowak".into(),
+                presence: Presence::Dnd,
+                avatar: None,
+            },
+        );
+        app.apply(Action::GoTab(Tab::Chat));
+        let shown = screen_with(&app, 120, 30, false);
+        let line = shown.lines().find(|l| l.contains("Piotr Nowak")).unwrap();
+        let (dnd, _) = super::presence_dot(Presence::Dnd);
+        assert!(line.contains(dnd), "{line}");
     }
 
     #[test]

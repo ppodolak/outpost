@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: the status dots next to people in Direct messages always showed
+  offline with a real Inbox (they were looked up by name instead of by user).
+
 ## 0.4.3 — 2026-12-11
 
 - GIFs from Inbox's GIF picker now show and play. They live in a message's

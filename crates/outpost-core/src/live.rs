@@ -443,14 +443,21 @@ fn chat_channel(
     unread: &HashMap<String, u32>,
 ) -> Channel {
     let id = s(&c["_id"]);
+    // DMs: the other person, by id (for their status) and by name.
+    let peer = (kind == ChannelKind::Direct)
+        .then(|| {
+            c["users"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .find(|u| *u != me)
+                .map(str::to_owned)
+        })
+        .flatten();
     let name = match kind {
-        // DMs are named after the other person.
-        ChannelKind::Direct => c["users"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .find(|u| *u != me)
+        ChannelKind::Direct => peer
+            .as_ref()
             .and_then(|u| users.get(u))
             .map(|u| u.name.clone())
             .or_else(|| opt(&c["name"]))
@@ -472,6 +479,7 @@ fn chat_channel(
             0
         },
         agent: c["agentHome"] == true,
+        peer,
     }
 }
 
