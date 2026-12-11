@@ -127,7 +127,8 @@ pub fn dropped_files(text: &str) -> Option<Vec<PathBuf>> {
     let (mut cur, mut quote, mut chars) = (String::new(), None, text.trim().chars());
     while let Some(c) = chars.next() {
         match (c, quote) {
-            ('\\', None) => cur.extend(chars.next()),
+            // `\ ` escapes on Unix; on Windows `\` is the path separator.
+            ('\\', None) if cfg!(unix) => cur.extend(chars.next()),
             ('\'' | '"', None) => quote = Some(c),
             (c, Some(q)) if c == q => quote = None,
             (c, None) if c.is_whitespace() => {
@@ -144,7 +145,12 @@ pub fn dropped_files(text: &str) -> Option<Vec<PathBuf>> {
     let paths: Vec<PathBuf> = words
         .into_iter()
         .map(|w| match w.strip_prefix("file://") {
-            Some(rest) => PathBuf::from(percent_decode(rest)),
+            // `file:///C:/x` on Windows: drop the slash before the drive letter.
+            Some(rest) => {
+                let path = percent_decode(rest);
+                let windows_drive = cfg!(windows) && path.as_bytes().get(2) == Some(&b':');
+                PathBuf::from(if windows_drive { &path[1..] } else { &path })
+            }
             None => PathBuf::from(w),
         })
         .collect();
@@ -2918,6 +2924,8 @@ mod tests {
         std::fs::write(&b, "y").unwrap();
         let (ad, bd) = (a.display().to_string(), b.display().to_string());
         let want = Some(vec![a.clone(), b.clone()]);
+        // Backslash-escaped spaces are a Unix terminal habit.
+        #[cfg(unix)]
         assert_eq!(
             dropped_files(&format!(
                 "{} {}",
@@ -2927,14 +2935,16 @@ mod tests {
             want
         );
         assert_eq!(dropped_files(&format!("'{ad}' '{bd}' ")), want);
-        assert_eq!(
-            dropped_files(&format!(
-                "file://{} file://{}",
-                ad.replace(' ', "%20"),
-                bd.replace(' ', "%20")
-            )),
-            want
-        );
+        // file:// addresses: /Users/… on Unix, /C:/Users/… on Windows.
+        let url = |p: &str| {
+            let p = p.replace('\\', "/").replace(' ', "%20");
+            if p.starts_with('/') {
+                format!("file://{p}")
+            } else {
+                format!("file:///{p}")
+            }
+        };
+        assert_eq!(dropped_files(&format!("{} {}", url(&ad), url(&bd))), want);
         assert_eq!(dropped_files(&format!("\"{ad}\"")), Some(vec![a.clone()]));
         assert_eq!(dropped_files(&format!("see {ad}")), None);
         assert_eq!(dropped_files("hello world"), None);
