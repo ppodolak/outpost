@@ -73,7 +73,14 @@ enum Cmd {
         #[arg(long)]
         desk: bool,
     },
-    /// Sign in through the browser, or with a device code.
+    /// Sign in through your browser and stay signed in.
+    ///
+    /// Opens Inbox's sign-in in the browser. After you sign in, copy the page's
+    /// "open it manually" link (right-click → Copy Link); outpost reads it from
+    /// the clipboard. The result is an Inbox web session, kept in the system
+    /// keychain, that lasts 30 days from last use and is renewed as you use it.
+    /// When it ends, outpost asks "Sign in now?". If the Inbox desktop app grabs
+    /// the link, sign in through Safari: `BROWSER="open -a Safari" outpost login`.
     Login {
         /// Use the device-code flow (for SSH and headless machines).
         #[arg(long)]
@@ -178,6 +185,9 @@ async fn main() -> ExitCode {
         && std::io::stderr().is_terminal()
     {
         eprintln!("{why}");
+        eprintln!(
+            "Signing in opens your browser; it takes a click if you are still signed in to Inbox there."
+        );
         if ask("Sign in now?") {
             result = match resolve(profile.as_deref()) {
                 Ok(r) => match login(&r, false, false).await {
@@ -386,7 +396,9 @@ async fn login(r: &Resolved, device: bool, reset_secret: bool) -> Result<()> {
             .map(str::to_owned);
         creds::save_tokens(&r.name, &tokens).await?;
         eprintln!(
-            "Signed in to `{}` as {}.",
+            "Signed in to `{}` as {}.\n\
+             The session is in your keychain and lasts 30 days from last use; outpost renews it as you\n\
+             go and asks you to sign in again only if it ends. `outpost logout` removes it.",
             r.name,
             tokens.email.as_deref().unwrap_or("unknown email")
         );

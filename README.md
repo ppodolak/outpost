@@ -97,16 +97,65 @@ outpost login
 outpost
 ```
 
-`outpost login` opens Inbox's normal sign-in in your browser. When the page
-says *"Returning to the Inbox app…"*, right-click **open it manually** and
-choose **Copy Link**. outpost picks the link up from the clipboard, so there's
-nothing to paste. The link works for one minute.
+## How sign-in works
 
-> **Tip:** if the Inbox desktop app is installed, your browser may hand the
-> link to it instead. Sign in through Safari, which asks first, and decline
-> opening the app: `BROWSER="open -a Safari" outpost login`.
+outpost signs in the way Inbox's desktop app does: through your normal Inbox
+login in the browser, ending in a web session that keeps you signed in.
 
-`outpost whoami` shows who you're signed in as.
+```text
+Signing in to Inbox (https://api.inbox.elasticemail.com), the way the Inbox desktop app does.
+
+1. Sign in in the browser that just opened. If it did not open, visit:
+     https://api.inbox.elasticemail.com/native/login?challenge=…&client=desktop
+
+2. The page then says "Returning to the Inbox app…". If the browser offers to open the
+   Inbox app, decline: the app would use up the one-time link.
+3. Right-click "open it manually" → Copy Link. outpost picks it up from the clipboard
+   (or paste it here and press Enter). The link works once, for one minute.
+
+Got the sign-in link; finishing…
+Signed in to `prod` as you@yourcompany.com.
+```
+
+**Step by step**
+
+1. `outpost login` makes a random secret, keeps it in memory, and opens
+   Inbox's sign-in with only a fingerprint (hash) of it in the address.
+2. You sign in as usual: password, SSO or two-factor, exactly as on the web.
+3. Inbox shows *"Returning to the Inbox app… open it manually"*. That link
+   (`inbox://auth?code=…`) carries a one-time code that is valid for one minute.
+4. A terminal can't receive `inbox://` links, so you right-click **open it
+   manually** and choose **Copy Link**. outpost notices the link on the
+   clipboard; you can also paste it and press Enter.
+5. outpost sends the code with its secret to Inbox, which checks that it
+   matches the fingerprint. A copied code is useless to anyone else. Inbox
+   answers with your web session.
+6. outpost asks Inbox who you are and saves the session in the system keychain
+   (macOS Keychain, Secret Service on Linux, Windows Credential Manager).
+
+**Staying signed in**
+
+- The session lasts **30 days from last use**. Each time outpost talks to
+  Inbox, the session is extended and the login inside it is renewed. Used
+  regularly, you stay signed in.
+- When the session does end (unused for 30 days, signed out in Inbox, or ended
+  by Inbox), `outpost` and any command run in a terminal ask **"Sign in
+  now?"**, sign you in, and carry on with what you started. Scripts without a
+  terminal stop with exit code 3 instead of waiting for an answer.
+- If your browser is still signed in to Inbox, signing in again is one click
+  and one Copy Link.
+
+**Good to know**
+
+- If the Inbox desktop app is installed, your browser may hand the link to it,
+  which uses up the code. Sign in through Safari, which asks first, and click
+  **Don't Allow**: `BROWSER="open -a Safari" outpost login`.
+- macOS asks once per new version of outpost before it reads the keychain;
+  **Always Allow** keeps it quiet.
+- `outpost whoami` shows who you're signed in as, `outpost debug token` shows
+  the kind of session (never its value), and `outpost logout` deletes it.
+- Over SSH, open the address on any machine with a browser and paste the link
+  into the terminal.
 
 ## Using the client
 
@@ -265,7 +314,8 @@ one is needed, comes from `OUTPOST_CLIENT_SECRET`, `client_secret_command` or
 |---|---|
 | macOS asks for your keychain password | Click **Always Allow**; it asks again only after an update. Or set `OUTPOST_CREDENTIAL_STORE=file` to keep tokens in a file only you can read. |
 | The Inbox app opens during sign-in and nothing happens | It took the one-time link. Sign in through Safari: `BROWSER="open -a Safari" outpost login`. |
-| "the session has expired" | Run `outpost login` again; while the browser is still signed in to Inbox it's one click. |
+| "your Inbox session has ended" | Answer **Y** to "Sign in now?" (or run `outpost login`); see [How sign-in works](#how-sign-in-works). |
+| The client stays empty after signing in | An older outpost may be first on your PATH: check `outpost --version` and `brew upgrade ppodolak/tap/outpost`. |
 | No notifications | Run `outpost debug notify`, then allow **terminal-notifier** (or Script Editor) in System Settings → Notifications. |
 | Something looks off | `outpost debug token` shows the session's claims; `outpost debug socket` prints raw live events. |
 

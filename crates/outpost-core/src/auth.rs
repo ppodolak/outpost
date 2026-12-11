@@ -553,15 +553,19 @@ pub async fn login_handoff(
         pkce_challenge(&verifier)
     );
     let opened = open && open_browser(&url).await;
+    eprintln!("Signing in to Inbox ({api}), the way the Inbox desktop app does.\n");
     if opened {
-        eprintln!("Opened the browser to sign in. If it did not open, visit:\n\n  {url}\n");
+        eprintln!(
+            "1. Sign in in the browser that just opened. If it did not open, visit:\n\n     {url}\n"
+        );
     } else {
-        eprintln!("Open this address in a browser to sign in:\n\n  {url}\n");
+        eprintln!("1. Open this address in a browser and sign in:\n\n     {url}\n");
     }
     eprintln!(
-        "After signing in, the page says \"Returning to the Inbox app…\". If the browser offers to open\n\
-         Inbox, decline. Right-click \"open it manually\" → Copy Link: outpost picks it up from the\n\
-         clipboard (or paste it here and press Enter). The link works for one minute."
+        "2. The page then says \"Returning to the Inbox app…\". If the browser offers to open the\n   \
+            Inbox app, decline: the app would use up the one-time link.\n\
+         3. Right-click \"open it manually\" → Copy Link. outpost picks it up from the clipboard\n   \
+            (or paste it here and press Enter). The link works once, for one minute.\n"
     );
     let tty = std::io::IsTerminal::is_terminal(&std::io::stdin());
     let before = read_clipboard().await.unwrap_or_default();
@@ -572,7 +576,7 @@ pub async fn login_handoff(
             return Err(Error::Config("timed out waiting for the sign-in link".into()));
         }
     };
-    eprintln!("Got the sign-in link.");
+    eprintln!("Got the sign-in link; finishing…");
     let _ = http;
     // Inbox answers the desktop client with its web session cookie and a
     // redirect; the cookie is the credential, so the redirect is not followed.
