@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Sharp images in terminals that don't answer outpost's graphics question
+  (Warp, VS Code): the protocol is chosen by the terminal's name instead of
+  falling back to blocks. `OUTPOST_IMAGES=iterm2|kitty|sixel` still forces one.
+- GIFs play inline in the chat (up to 10 frames a second, only while on
+  screen), not only in the viewer.
+
 ## 0.4.1 — 2026-12-11
 
 - Fixed: a message you sent could appear twice (the server's copy coming

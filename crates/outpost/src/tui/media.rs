@@ -151,11 +151,36 @@ pub struct Media {
     picker: Option<Picker>,
     demo: bool,
     decoded: HashMap<String, Option<Arc<Decoded>>>,
-    thumbs: HashMap<String, StatefulProtocol>,
+    thumbs: HashMap<String, Thumb>,
     viewer: Option<ViewerState>,
     /// Live downloads: images the UI wants and the disk cache lacks.
     wanted: Vec<Attachment>,
     inflight: std::collections::HashSet<String>,
+}
+
+/// An inline image; GIFs keep playing while they are on screen.
+struct Thumb {
+    protocol: StatefulProtocol,
+    frame: usize,
+    next_at: Instant,
+    /// Last time the chat drew it: off-screen GIFs stop asking for redraws.
+    drawn_at: Instant,
+}
+
+/// Inline GIFs at most 10 frames a second: enough to read as motion,
+/// cheap enough to re-send to the terminal.
+const INLINE_FRAME_MIN: Duration = Duration::from_millis(100);
+
+/// The image protocol a terminal speaks, by its `TERM_PROGRAM`, for
+/// terminals that do not answer outpost's question at start (Warp, VS Code).
+fn protocol_by_name(term_program: &str) -> Option<ProtocolType> {
+    match term_program {
+        "iTerm.app" | "WarpTerminal" | "WezTerm" | "vscode" | "mintty" => {
+            Some(ProtocolType::Iterm2)
+        }
+        "ghostty" | "kitty" => Some(ProtocolType::Kitty),
+        _ => None,
+    }
 }
 
 /// File types the system opener would execute rather than display.
@@ -248,6 +273,16 @@ impl Media {
             "kitty" => picker.set_protocol_type(ProtocolType::Kitty),
             "sixel" => picker.set_protocol_type(ProtocolType::Sixel),
             "iterm2" => picker.set_protocol_type(ProtocolType::Iterm2),
+            // No answer to the query (half-blocks): go by the terminal's name.
+            _ if picker.protocol_type() == ProtocolType::Halfblocks => {
+                if let Some(p) = std::env::var("TERM_PROGRAM")
+                    .ok()
+                    .as_deref()
+                    .and_then(protocol_by_name)
+                {
+                    picker.set_protocol_type(p);
+                }
+            }
             _ => {}
         }
         Some(picker)
@@ -314,14 +349,36 @@ impl Media {
         d
     }
 
-    /// Protocol for the first frame, sized by the widget at render time.
+    /// Protocol for the inline image, sized by the widget at render time.
+    /// GIFs advance to their next frame when its time has come.
     pub fn thumb(&mut self, a: &Attachment) -> Option<&mut StatefulProtocol> {
-        if !self.thumbs.contains_key(&a.id) {
-            let first = self.decoded(a)?.frames.first()?.0.clone();
-            let p = self.picker.as_ref()?.new_resize_protocol(first);
-            self.thumbs.insert(a.id.clone(), p);
+        let d = self.decoded(a)?;
+        let picker = self.picker.as_ref()?;
+        let now = Instant::now();
+        match self.thumbs.get_mut(&a.id) {
+            None => {
+                let (img, delay) = d.frames.first()?.clone();
+                self.thumbs.insert(
+                    a.id.clone(),
+                    Thumb {
+                        protocol: picker.new_resize_protocol(img),
+                        frame: 0,
+                        next_at: now + delay.max(INLINE_FRAME_MIN),
+                        drawn_at: now,
+                    },
+                );
+            }
+            Some(t) => {
+                t.drawn_at = now;
+                if d.animated() && now >= t.next_at {
+                    t.frame = (t.frame + 1) % d.frames.len();
+                    let (img, delay) = d.frames[t.frame].clone();
+                    t.protocol = picker.new_resize_protocol(img);
+                    t.next_at = now + delay.max(INLINE_FRAME_MIN);
+                }
+            }
         }
-        self.thumbs.get_mut(&a.id)
+        self.thumbs.get_mut(&a.id).map(|t| &mut t.protocol)
     }
 
     /// Protocol for the viewer, advancing GIF frames by their delays.
@@ -357,6 +414,22 @@ impl Media {
         let d = self.decoded.get(&v.id)?.as_ref()?;
         d.animated()
             .then(|| v.next_at.saturating_duration_since(Instant::now()))
+    }
+
+    /// When an inline GIF on screen next needs a redraw.
+    pub fn next_inline_frame_in(&self) -> Option<Duration> {
+        let now = Instant::now();
+        self.thumbs
+            .iter()
+            .filter(|(_, t)| now.duration_since(t.drawn_at) < Duration::from_secs(1))
+            .filter(|(id, _)| {
+                self.decoded
+                    .get(*id)
+                    .and_then(|d| d.as_ref())
+                    .is_some_and(|d| d.animated())
+            })
+            .map(|(_, t)| t.next_at.saturating_duration_since(now))
+            .min()
     }
 
     pub fn close_viewer(&mut self) {
@@ -602,5 +675,48 @@ mod open_tests {
         for f in ["report.pdf", "photo.png", "notes.txt", "noext"] {
             assert!(!super::runs_when_opened(std::path::Path::new(f)), "{f}");
         }
+    }
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::*;
+
+    #[test]
+    fn inline_gifs_play_and_still_images_do_not() {
+        let mut m = Media::new(Some(Picker::halfblocks()), true);
+        let gif = Attachment {
+            id: "a3".into(),
+            name: "party.gif".into(),
+            size: 0,
+            mime: "image/gif".into(),
+            url: None,
+        };
+        assert!(m.thumb(&gif).is_some());
+        assert_eq!(m.thumbs["a3"].frame, 0);
+        // On screen and due: the next frame.
+        std::thread::sleep(INLINE_FRAME_MIN + Duration::from_millis(20));
+        assert!(m.next_inline_frame_in().is_some());
+        m.thumb(&gif);
+        assert_eq!(m.thumbs["a3"].frame, 1);
+        let png = Attachment {
+            id: "a1".into(),
+            name: "x.png".into(),
+            size: 0,
+            mime: "image/png".into(),
+            url: None,
+        };
+        m.thumb(&png);
+        std::thread::sleep(INLINE_FRAME_MIN + Duration::from_millis(20));
+        m.thumb(&png);
+        assert_eq!(m.thumbs["a1"].frame, 0);
+    }
+
+    #[test]
+    fn terminals_that_do_not_answer_are_known_by_name() {
+        assert_eq!(protocol_by_name("WarpTerminal"), Some(ProtocolType::Iterm2));
+        assert_eq!(protocol_by_name("iTerm.app"), Some(ProtocolType::Iterm2));
+        assert_eq!(protocol_by_name("ghostty"), Some(ProtocolType::Kitty));
+        assert_eq!(protocol_by_name("Apple_Terminal"), None);
     }
 }

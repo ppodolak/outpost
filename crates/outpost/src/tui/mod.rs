@@ -409,7 +409,8 @@ fn next_wake(app: &App, media: &Media) -> Duration {
     let tick = Duration::from_millis(250);
     match (app.mode, media.next_frame_in()) {
         (Mode::Viewer, Some(d)) => d.min(tick),
-        _ => tick,
+        // GIFs playing inline in the chat.
+        _ => media.next_inline_frame_in().map_or(tick, |d| d.min(tick)),
     }
 }
 
