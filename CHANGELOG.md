@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 — 2026-12-11
 
 - Sign-in works in every browser on a computer without the Inbox desktop
   app: while `outpost login` waits, outpost receives the sign-in link itself
