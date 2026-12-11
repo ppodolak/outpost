@@ -187,11 +187,9 @@ pub async fn download(api: &outpost_core::graphql::Api, a: &Attachment) -> Resul
     } else {
         format!("{base}/{}", url.trim_start_matches('/'))
     };
-    let token = api.token(false).await?;
-    let resp = api
-        .http()
-        .get(&url)
-        .bearer_auth(token)
+    let cred = api.credential(false).await?;
+    let resp = cred
+        .apply(api.http().get(&url))
         .send()
         .await?
         .error_for_status()

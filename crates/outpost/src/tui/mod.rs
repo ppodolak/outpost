@@ -75,8 +75,9 @@ pub async fn run_demo() -> Result<()> {
 /// background and replaces the data when it has loaded.
 pub async fn run_live(resolved: Resolved) -> Result<()> {
     let api = Api::new(outpost_core::http_client(), resolved.clone());
-    // Fail early, before the alternate screen, when there is no session at all.
-    api.token(false).await?;
+    // Fail early, before the alternate screen, when there is no live session:
+    // the caller then offers to sign in. One tiny query also renews a web session.
+    api.execute("{ __typename }", serde_json::json!({})).await?;
     let cache = match Cache::open(&Cache::path_for(&resolved.name)) {
         Ok(c) => Some(c),
         Err(e) => {

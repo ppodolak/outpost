@@ -22,6 +22,44 @@ pub struct Tokens {
     /// Unix seconds.
     pub expires_at: u64,
     pub email: Option<String>,
+    /// Inbox web session cookies (`name=value; …`), the way Inbox's desktop app
+    /// stays signed in (ADR-0021). The server renews the session and the
+    /// tokens inside it; `access_token` is unused then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cookie: Option<String>,
+}
+
+/// Applies `Set-Cookie` headers to a `name=value; …` jar: new values replace
+/// old ones, and expired or emptied cookies are dropped. Order is kept.
+pub fn merge_cookies<'a>(jar: &str, set_cookies: impl IntoIterator<Item = &'a str>) -> String {
+    let mut pairs: Vec<(String, String)> = jar
+        .split(';')
+        .filter_map(|p| p.trim().split_once('='))
+        .map(|(n, v)| (n.to_owned(), v.to_owned()))
+        .collect();
+    for header in set_cookies {
+        let mut parts = header.split(';');
+        let Some((name, value)) = parts.next().and_then(|p| p.trim().split_once('=')) else {
+            continue;
+        };
+        let attrs: Vec<String> = parts.map(|a| a.trim().to_ascii_lowercase()).collect();
+        let gone = value.is_empty()
+            || attrs
+                .iter()
+                .any(|a| a == "max-age=0" || a.starts_with("max-age=-"))
+            || attrs
+                .iter()
+                .any(|a| a.starts_with("expires=thu, 01 jan 1970"));
+        pairs.retain(|(n, _)| n != name.trim());
+        if !gone {
+            pairs.push((name.trim().to_owned(), value.trim().to_owned()));
+        }
+    }
+    pairs
+        .iter()
+        .map(|(n, v)| format!("{n}={v}"))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 pub fn secret_account(profile: &str) -> String {
@@ -225,5 +263,32 @@ mod tests {
         file_delete(&d, "prod/client-secret").unwrap();
         file_delete(&d, "prod/client-secret").unwrap();
         assert!(file_load(&d, "prod/client-secret").unwrap().is_none());
+    }
+}
+
+#[cfg(test)]
+mod cookie_tests {
+    use super::merge_cookies;
+
+    #[test]
+    fn set_cookie_updates_the_jar() {
+        let jar = merge_cookies(
+            "",
+            [
+                "appSession.0=aaa; Path=/; HttpOnly; Secure",
+                "appSession.1=bbb; Path=/",
+            ],
+        );
+        assert_eq!(jar, "appSession.0=aaa; appSession.1=bbb");
+        // Rolled session: one chunk now, the old second chunk cleared.
+        let jar = merge_cookies(
+            &jar,
+            [
+                "appSession.0=ccc; Path=/",
+                "appSession.1=; Max-Age=0; Path=/",
+                "other=x; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            ],
+        );
+        assert_eq!(jar, "appSession.0=ccc");
     }
 }

@@ -368,8 +368,22 @@ async fn run(cli: Cli) -> Result<()> {
 
 async fn login(r: &Resolved, device: bool, reset_secret: bool) -> Result<()> {
     if r.profile.login == outpost_core::config::LoginMethod::Handoff {
-        let tokens =
+        let mut tokens =
             auth::login_handoff(&outpost_core::http_client(), r, auth::can_open_browser()).await?;
+        creds::save_tokens(&r.name, &tokens).await?;
+        // The session carries no id token: ask Inbox who this is (also proves the session works).
+        let api = graphql::Api::new(outpost_core::http_client(), r.clone());
+        let me = api
+            .execute(
+                "{ profile { __typename ... on User { username displayName } } }",
+                serde_json::json!({}),
+            )
+            .await?;
+        tokens = creds::load_tokens(&r.name).await?.unwrap_or(tokens);
+        tokens.email = me["profile"]["username"]
+            .as_str()
+            .or(me["profile"]["displayName"].as_str())
+            .map(str::to_owned);
         creds::save_tokens(&r.name, &tokens).await?;
         eprintln!(
             "Signed in to `{}` as {}.",
@@ -449,6 +463,23 @@ async fn debug_token(r: &Resolved) -> Result<()> {
     let tokens = creds::load_tokens(&r.name)
         .await?
         .ok_or_else(|| Error::not_signed_in(&r.name))?;
+    if let Some(jar) = &tokens.cookie {
+        // Cookie names only: the values are the credential.
+        let names: Vec<&str> = jar
+            .split(';')
+            .filter_map(|p| p.trim().split_once('=').map(|(n, _)| n))
+            .collect();
+        println!("profile    {}", r.name);
+        println!(
+            "signed in  with an Inbox web session (renewed by the server, 30 days from last use)"
+        );
+        println!("cookies    {}", names.join(", "));
+        println!(
+            "email      {}",
+            tokens.email.as_deref().unwrap_or("(unknown)")
+        );
+        return Ok(());
+    }
     if tokens.access_token.split('.').count() == 5
         && r.profile.login == outpost_core::config::LoginMethod::Handoff
     {
@@ -519,9 +550,9 @@ async fn debug_socket(r: &Resolved) -> Result<()> {
     let mut backoff = 1;
     let mut force_refresh = false;
     loop {
-        let token = auth::access_token(&http, r, force_refresh).await?;
+        let cred = auth::credential(&http, r, force_refresh).await?;
         let (_out, mut none) = tokio::sync::mpsc::unbounded_channel();
-        let result = socket::run(&r.profile.api_url, &token, &mut none, |name, args| {
+        let result = socket::run(&r.profile.api_url, &cred, &mut none, |name, args| {
             let at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_millis())

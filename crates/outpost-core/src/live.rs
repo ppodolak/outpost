@@ -1406,7 +1406,7 @@ impl Live {
             let mut backoff = 1;
             let mut force = false;
             loop {
-                let token = match api.token(force).await {
+                let token = match api.credential(force).await {
                     Ok(t) => t,
                     Err(e) => {
                         tracing::warn!("socket token: {e}");

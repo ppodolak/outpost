@@ -90,11 +90,26 @@ pub fn socket_url(api_url: &str) -> String {
 /// until the server closes. Reconnecting (and resyncing) is the caller's job.
 pub async fn run(
     api_url: &str,
-    token: &str,
+    credential: &crate::auth::Credential,
     outgoing: &mut tokio::sync::mpsc::UnboundedReceiver<(String, Value)>,
     mut on_event: impl FnMut(&str, &[Value]),
 ) -> Result<()> {
-    let (mut ws, _) = tokio_tungstenite::connect_async(socket_url(api_url))
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut request = socket_url(api_url)
+        .into_client_request()
+        .map_err(|e| Error::Network(format!("socket address: {e}")))?;
+    // A web session signs the handshake itself; a token goes in the connect packet.
+    let auth = match credential {
+        crate::auth::Credential::Cookie(c) => {
+            let v = c.parse().map_err(|_| {
+                Error::Config("unusable session cookie; run `outpost login`".into())
+            })?;
+            request.headers_mut().insert("cookie", v);
+            json!({})
+        }
+        crate::auth::Credential::Bearer(t) => json!({ "token": t }),
+    };
+    let (mut ws, _) = tokio_tungstenite::connect_async(request)
         .await
         .map_err(|e| Error::Network(format!("socket connect: {e}")))?;
     let net = |e: tokio_tungstenite::tungstenite::Error| Error::Network(format!("socket: {e}"));
@@ -125,7 +140,7 @@ pub async fn run(
                 ping_timeout,
             } => {
                 silence = Duration::from_millis(ping_interval + ping_timeout);
-                let connect = format!("40{}", json!({ "token": token }));
+                let connect = format!("40{auth}");
                 ws.send(Message::text(connect)).await.map_err(net)?;
             }
             Packet::Ping => ws.send(Message::text("3")).await.map_err(net)?,

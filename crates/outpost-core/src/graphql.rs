@@ -77,8 +77,9 @@ impl Api {
         self.send(body, files).await
     }
 
-    pub async fn token(&self, force_refresh: bool) -> Result<String> {
-        auth::access_token(&self.http, &self.resolved, force_refresh).await
+    /// The session cookie or bearer token requests are signed with.
+    pub async fn credential(&self, force_refresh: bool) -> Result<auth::Credential> {
+        auth::credential(&self.http, &self.resolved, force_refresh).await
     }
 
     pub fn http(&self) -> &reqwest::Client {
@@ -87,14 +88,18 @@ impl Api {
 
     async fn send(&self, body: Value, files: &[std::path::PathBuf]) -> Result<Value> {
         for retry in [false, true] {
-            let token = auth::access_token(&self.http, &self.resolved, retry).await?;
-            let req = self.http.post(self.endpoint()).bearer_auth(token);
+            let cred = self.credential(retry).await?;
+            let req = cred.apply(self.http.post(self.endpoint()));
             let req = if files.is_empty() {
                 req.json(&body)
             } else {
                 req.multipart(multipart(&body, files).await?)
             };
             let resp = req.send().await?;
+            // A web session rolls: keep what the server sends back.
+            if matches!(cred, auth::Credential::Cookie(_)) {
+                auth::store_session_cookies(&self.resolved, &resp).await?;
+            }
             let status = resp.status();
             if status == reqwest::StatusCode::UNAUTHORIZED {
                 if retry {

@@ -251,6 +251,7 @@ impl Oidc {
             access_token: t.access_token,
             refresh_token: t.refresh_token,
             expires_at: now() + t.expires_in.unwrap_or(300),
+            cookie: None,
         }))
     }
 
@@ -548,7 +549,7 @@ pub async fn login_handoff(
     ensure_secure(api)?;
     let verifier = random_token(32);
     let url = format!(
-        "{api}/native/login?challenge={}&client=mobile",
+        "{api}/native/login?challenge={}&client=desktop",
         pkce_challenge(&verifier)
     );
     let opened = open && open_browser(&url).await;
@@ -572,35 +573,119 @@ pub async fn login_handoff(
         }
     };
     eprintln!("Got the sign-in link.");
-    let resp = http
+    let _ = http;
+    // Inbox answers the desktop client with its web session cookie and a
+    // redirect; the cookie is the credential, so the redirect is not followed.
+    crate::init_tls();
+    let no_redirect = reqwest::Client::builder()
+        .user_agent(concat!("outpost/", env!("CARGO_PKG_VERSION")))
+        .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(60))
+        .build()?;
+    let resp = no_redirect
         .get(format!("{api}/native/consume"))
         .query(&[
             ("code", code.as_str()),
             ("verifier", verifier.as_str()),
-            ("client", "mobile"),
+            ("client", "desktop"),
         ])
         .send()
         .await?;
-    if !resp.status().is_success() {
-        let status = resp.status();
-        let reason = resp
-            .json::<serde_json::Value>()
-            .await
-            .ok()
-            .and_then(|v| v["reason"].as_str().map(str::to_owned))
-            .unwrap_or_default();
-        return Err(match reason.as_str() {
-            "INVALID_CODE" => Error::Config("the sign-in link expired or was already used (it is valid for a minute); run `outpost login` again".into()),
-            _ => Error::Server(format!("sign-in hand-off refused ({status} {reason})")),
-        });
+    let set: Vec<&str> = resp
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    let cookie = creds::merge_cookies("", set);
+    if cookie.is_empty() {
+        // Inbox refuses a desktop hand-off by redirecting home without a cookie.
+        return Err(Error::Config(
+            "the sign-in link expired or was already used (it works once, for a minute); run `outpost login` again".into(),
+        ));
     }
-    let t: TokenResponse = resp.json().await?;
     Ok(Tokens {
-        email: t.id_token.as_deref().and_then(email_from_id_token),
-        access_token: t.access_token,
-        refresh_token: t.refresh_token,
-        expires_at: now() + t.expires_in.unwrap_or(300),
+        access_token: String::new(),
+        refresh_token: None,
+        // The session rolls on use for 30 days; the server says when it has ended.
+        expires_at: now() + 30 * 86_400,
+        email: None,
+        cookie: Some(cookie),
     })
+}
+
+/// What a request to Inbox is signed with.
+#[derive(Debug, Clone)]
+pub enum Credential {
+    Bearer(String),
+    /// The web session cookie jar (`name=value; …`).
+    Cookie(String),
+}
+
+impl Credential {
+    pub fn apply(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match self {
+            Credential::Bearer(t) => req.bearer_auth(t),
+            Credential::Cookie(c) => req.header(reqwest::header::COOKIE, c),
+        }
+    }
+}
+
+/// The profile's credential: its web session cookie when it has one (renewed
+/// by the server), else a valid access token (see `access_token`).
+pub async fn credential(
+    http: &reqwest::Client,
+    resolved: &Resolved,
+    force_refresh: bool,
+) -> Result<Credential> {
+    if std::env::var("OUTPOST_TOKEN").is_ok_and(|t| !t.is_empty()) {
+        return access_token(http, resolved, force_refresh)
+            .await
+            .map(Credential::Bearer);
+    }
+    if let Some(c) = creds::load_tokens(&resolved.name)
+        .await?
+        .and_then(|t| t.cookie)
+    {
+        if force_refresh {
+            // The server already refused this session.
+            return Err(Error::NotSignedIn(format!(
+                "your Inbox session for `{}` has ended; run `outpost login`",
+                resolved.name
+            )));
+        }
+        return Ok(Credential::Cookie(c));
+    }
+    access_token(http, resolved, force_refresh)
+        .await
+        .map(Credential::Bearer)
+}
+
+/// Saves the cookies a response sets, when it changed the session.
+pub async fn store_session_cookies(resolved: &Resolved, resp: &reqwest::Response) -> Result<()> {
+    let set: Vec<&str> = resp
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .collect();
+    if set.is_empty() {
+        return Ok(());
+    }
+    let Some(mut tokens) = creds::load_tokens(&resolved.name).await? else {
+        return Ok(());
+    };
+    let Some(jar) = tokens.cookie.as_deref() else {
+        return Ok(());
+    };
+    let merged = creds::merge_cookies(jar, set);
+    if merged != jar && !merged.is_empty() {
+        tokens.cookie = Some(merged);
+        tokens.expires_at = now() + 30 * 86_400;
+        creds::save_tokens(&resolved.name, &tokens).await?;
+    }
+    Ok(())
 }
 
 /// The clipboard as text (see `platform::clipboard_text_command`).
@@ -697,10 +782,10 @@ pub async fn access_token(
     if !force_refresh && tokens.expires_at > now() + REFRESH_SKEW {
         return Ok(tokens.access_token);
     }
-    // Hand-off tokens belong to Inbox's web client, which only Inbox can refresh.
+    // Tokens from the earlier mobile-style hand-off cannot be renewed; signing in again gives a session.
     if resolved.profile.login == crate::config::LoginMethod::Handoff {
         return Err(Error::NotSignedIn(format!(
-            "the session for `{name}` has expired; run `outpost login` (quick while the browser is still signed in to Inbox)"
+            "the session for `{name}` has expired; run `outpost login` (it now stays signed in for 30 days of use)"
         )));
     }
     let refresh_token = tokens
