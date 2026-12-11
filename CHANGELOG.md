@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.1 — 2026-12-11
 
 - Messages from integrations (incoming webhook templates, e.g. alerts) keep
   their HTML styling: text and background colours from `style`, bold,
