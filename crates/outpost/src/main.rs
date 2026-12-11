@@ -320,12 +320,35 @@ async fn run(cli: Cli) -> Result<()> {
             cmd: DebugCmd::Notify,
         } => {
             let cfg = outpost_core::config::load()?;
+            // Your own picture, when signed in, so the test shows how avatars look.
+            let mut image = None;
+            if let Ok(r) = resolve(profile) {
+                let api = graphql::Api::new(outpost_core::http_client(), r);
+                if let Ok(d) = api
+                    .execute(
+                        "{ profile { __typename ... on User { _id userAvatar { image { downloadUrl } } } } }",
+                        serde_json::json!({}),
+                    )
+                    .await
+                    && let Some(url) = d["profile"]["userAvatar"]["image"]["downloadUrl"].as_str()
+                {
+                    let a = outpost_core::model::Attachment {
+                        id: format!("avatar-test-{}", d["profile"]["_id"].as_str().unwrap_or("me")),
+                        name: "avatar".into(),
+                        size: 0,
+                        mime: "image".into(),
+                        url: Some(url.to_owned()),
+                    };
+                    image = tui::media::download(&api, &a).await.ok();
+                }
+            }
+            println!("{}", if image.is_some() { "with your picture" } else { "without a picture (not signed in, or no avatar)" });
             let n = tui::notify::Notice {
                 title: "Anna · #general".into(),
                 subtitle: "mentioned you (test from outpost)".into(),
                 body: "Notifications work: this is how a mention looks.".into(),
                 avatar: None,
-                image: None,
+                image,
             };
             let custom = cfg.notifications.command.as_deref();
             match tui::notify::command_for(&n, custom) {

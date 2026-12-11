@@ -8,6 +8,9 @@
 - Click an image or GIF to open it full size; click again (or esc) to close.
   The mouse wheel moves through messages. `[ui] mouse = false` gives the
   terminal back plain drag-to-select.
+- Fixed: notifications showed no sender picture on macOS
+  (`terminal-notifier` needs a `file://` address, not a path).
+  `outpost debug notify` now includes your own picture as a check.
 
 ## 0.4.2 — 2026-12-11
 

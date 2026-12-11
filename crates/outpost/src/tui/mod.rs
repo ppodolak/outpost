@@ -4,7 +4,7 @@ mod app;
 mod clipboard;
 mod keymap;
 mod markdown;
-mod media;
+pub mod media;
 pub mod notify;
 mod theme;
 mod view;
