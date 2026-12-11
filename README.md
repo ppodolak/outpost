@@ -325,6 +325,13 @@ one is needed, comes from `OUTPOST_CLIENT_SECRET`, `client_secret_command` or
 - [`docs/plan.md`](docs/plan.md): milestones and status
 - [`CHANGELOG.md`](CHANGELOG.md)
 
+## Contributing
+
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md)
+for building, testing and how decisions are recorded. Please report security
+issues privately, as described in [SECURITY.md](SECURITY.md). Everyone taking
+part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## License
 
 [MIT](LICENSE)

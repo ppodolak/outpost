@@ -1,0 +1,43 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. outpost --demo
+        2. press …
+  - type: input
+    id: version
+    attributes:
+      label: outpost --version
+      placeholder: outpost 0.2.0 (inbox schema …)
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system
+      options: [macOS, Linux, Windows]
+    validations:
+      required: true
+  - type: input
+    id: terminal
+    attributes:
+      label: Terminal
+      placeholder: iTerm2, kitty, WezTerm, Windows Terminal, …
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output or screenshot
+      description: Remove anything private (messages, email addresses, tokens) first.
+      render: text
