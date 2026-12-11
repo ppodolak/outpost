@@ -146,9 +146,11 @@ pub enum DeskCmd {
         subject: String,
         text: Option<String>,
     },
-    /// Change status or assignee.
+    /// Change status or assignee of one conversation, or of several at once.
     Set {
-        id: String,
+        /// One or more conversation ids.
+        #[arg(required = true, num_args = 1..)]
+        ids: Vec<String>,
         /// open, snoozed or closed.
         #[arg(long)]
         status: Option<String>,
@@ -1076,12 +1078,17 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
         }
         DeskCmd::Forward { .. } | DeskCmd::Send { .. } => unreachable!("handled above"),
         DeskCmd::Set {
-            id,
+            ids,
             status,
             snooze,
             assign,
         } => {
-            find(src.snap(), &id)?;
+            let mut ids = ids;
+            let mut seen = std::collections::HashSet::new();
+            ids.retain(|id| seen.insert(id.clone()));
+            for id in &ids {
+                find(src.snap(), id)?;
+            }
             if status.is_none() && snooze.is_none() && assign.is_none() {
                 return Err(Error::Config(
                     "nothing to change; use --status, --snooze and/or --assign".into(),
@@ -1099,6 +1106,51 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
                 (None, Some(_)) => Some("snoozed".to_owned()),
                 (s, _) => s,
             };
+            let user_id = assign.map(|who| {
+                if who == "me" {
+                    src.snap().me.clone()
+                } else {
+                    who
+                }
+            });
+            if ids.len() > 1 {
+                // Several at once: Inbox's bulk actions, one request each.
+                let mut notices = Vec::new();
+                if let Some(s) = status {
+                    let events = src
+                        .exec(Command::BulkTicketStatus {
+                            ticket_ids: ids.clone(),
+                            status: parse_status(&s)?,
+                            until,
+                        })
+                        .await?;
+                    notices.extend(events.into_iter().filter_map(|e| match e {
+                        Event::Notice(n) => Some(n),
+                        _ => None,
+                    }));
+                }
+                if let Some(user_id) = user_id {
+                    let events = src
+                        .exec(Command::BulkAssign {
+                            ticket_ids: ids.clone(),
+                            user_id,
+                        })
+                        .await?;
+                    notices.extend(events.into_iter().filter_map(|e| match e {
+                        Event::Notice(n) => Some(n),
+                        _ => None,
+                    }));
+                }
+                if json {
+                    print_json(&json!({ "ids": ids, "results": notices }));
+                } else {
+                    for n in notices {
+                        eprintln!("{n}");
+                    }
+                }
+                return Ok(());
+            }
+            let id = ids[0].clone();
             let mut last = None;
             if let Some(s) = status {
                 let status = parse_status(&s)?;
@@ -1112,12 +1164,7 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
                     .into_iter()
                     .last();
             }
-            if let Some(who) = assign {
-                let user_id = if who == "me" {
-                    src.snap().me.clone()
-                } else {
-                    who
-                };
+            if let Some(user_id) = user_id {
                 last = src
                     .exec(Command::AssignTicket {
                         ticket_id: id.clone(),
@@ -1280,6 +1327,9 @@ mod tests {
                 Command::Pin { .. } => Some("chat pin"),
                 Command::Remind { .. } => Some("chat remind"),
                 Command::SetTicketStatus { .. } | Command::AssignTicket { .. } => Some("desk set"),
+                Command::BulkTicketStatus { .. } | Command::BulkAssign { .. } => {
+                    Some("desk set ID ID …")
+                }
                 Command::SetTicketTags { .. } => Some("desk tag"),
                 Command::DeskReply { .. } => Some("desk reply / desk note"),
                 Command::DeskForward { .. } => Some("desk forward"),

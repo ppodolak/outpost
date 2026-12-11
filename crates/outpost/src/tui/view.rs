@@ -918,6 +918,14 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect) {
         Line::from(vec![
             Span::styled(" support@ ", bold()),
             Span::styled(format!("· open {open} · longest waiting first "), dim()),
+            Span::styled(
+                if app.marked.is_empty() {
+                    String::new()
+                } else {
+                    format!("· {} marked ", app.marked.len())
+                },
+                fg(Color::Green),
+            ),
         ]),
         true,
     );
@@ -947,6 +955,9 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect) {
             None => "—".to_owned(),
         };
         let dot = match (t.status, t.unread) {
+            _ if app.marked.contains(&t.id) => {
+                Span::styled(" ✓ ", fg(Color::Green).add_modifier(Modifier::BOLD))
+            }
             (TicketStatus::Snoozed, _) => Span::styled(" z ", fg(Color::Blue)),
             (_, true) => Span::styled(" ● ", fg(Color::Yellow)),
             _ => Span::raw("   "),

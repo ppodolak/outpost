@@ -180,6 +180,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 | `r` · `R` · `n` | reply · reply-all · internal note (in `$EDITOR`, then confirm) |
 | `F` · `N` | forward the last email · new email |
 | `c` · `s` · `O` · `A` | close · snooze until… (`2h`, `tomorrow`, `14:30`) · reopen · assign to me |
+| `x`, then `c` `s` `O` `A` | mark several conversations (`✓`), then change them all at once · `esc` clears the marks |
 | `t` | tags |
 
 **Commands**
@@ -212,6 +213,7 @@ outpost desk reply <id> "text" [--all] [--to …] [--cc …] [--bcc …] [--atta
 outpost desk note <id> "internal text"
 outpost desk tag <id> +billing -vip
 outpost desk set <id> --status closed --assign me   # or --snooze tomorrow
+outpost desk set <id> <id> <id> --status closed      # several at once
 outpost desk forward <message-id> --to boss@acme.io --comment "FYI"   # API key
 outpost desk send --from support@acme.io --to jan@x.io --subject "Hi" "text"   # API key
 

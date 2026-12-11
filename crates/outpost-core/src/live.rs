@@ -793,6 +793,63 @@ impl Live {
             .unwrap_or_default())
     }
 
+    /// Several conversations after a bulk change: one look at the queue,
+    /// messages kept as already loaded.
+    async fn refresh_tickets(&mut self, ids: &[Id]) -> Result<Vec<Event>> {
+        let desk = self
+            .api
+            .run::<ops::HelpdeskConversations>(ops::helpdesk_conversations::Variables {
+                status: None,
+                limit: PAGE,
+                next_cursor: None,
+                channel: None,
+            })
+            .await?;
+        let mut out = Vec::new();
+        for c in ok(&desk, "conversationListEmail")?["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            let id = s(&c["_id"]);
+            if !ids.contains(&id) {
+                continue;
+            }
+            self.stored_status.insert(id.clone(), s(&c["status"]));
+            let mut t = ticket(c);
+            if let Some(old) = self.state.tickets.iter().find(|x| x.id == id) {
+                t.messages = old.messages.clone();
+            }
+            ticket_tag_names(&mut t, &self.state.tags);
+            upsert_ticket(&mut self.state, t.clone());
+            out.push(Event::TicketUpdated(t));
+        }
+        Ok(out)
+    }
+
+    /// "3 closed" or "2 of 3 closed; 1 failed (ACCESS_DENIED)".
+    fn bulk_notice(result: &Value, total: usize, what: &str) -> String {
+        let done = result["succeeded"].as_u64().unwrap_or(0);
+        let failed: Vec<String> = result["failed"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|f| s(&f["code"]))
+            .collect();
+        if failed.is_empty() {
+            format!("{done} {what}")
+        } else {
+            let mut codes = failed.clone();
+            codes.sort();
+            codes.dedup();
+            format!(
+                "{done} of {total} {what}; {} failed ({})",
+                failed.len(),
+                codes.join(", ")
+            )
+        }
+    }
+
     async fn refresh_ticket(&mut self, id: &str) -> Result<Vec<Event>> {
         // ponytail: refetches the first page of the queue to find one ticket; add a single-conversation query when the queue outgrows a page.
         let desk = self
@@ -918,6 +975,61 @@ impl Live {
                     .await?;
                 mutation_ok(&data, "createMessage")?;
                 self.refresh_ticket(&ticket_id).await
+            }
+            Command::BulkTicketStatus {
+                ticket_ids,
+                status,
+                until,
+            } => {
+                use ops::bulk_edit_conversation_status::{ConversationStatus as S, Variables};
+                let (next, what) = match status {
+                    TicketStatus::Open => (S::Active, "reopened"),
+                    TicketStatus::Closed => (S::Inactive, "closed"),
+                    TicketStatus::Snoozed => (S::Snoozed, "snoozed"),
+                };
+                let snooze = (status == TicketStatus::Snoozed)
+                    .then(|| until.unwrap_or_else(|| jiff::Timestamp::now().as_second() + 4 * 3600))
+                    .map(|at| jiff::Timestamp::from_second(at).map(|t| t.to_string()))
+                    .transpose()
+                    .map_err(|e| Error::Config(e.to_string()))?;
+                let data = self
+                    .api
+                    .run::<ops::BulkEditConversationStatus>(Variables {
+                        conversation_ids: ticket_ids.clone(),
+                        status: next,
+                        snooze_timestamp: snooze,
+                    })
+                    .await?;
+                let notice = Self::bulk_notice(
+                    ok(&data, "bulkEditConversationStatus")?,
+                    ticket_ids.len(),
+                    what,
+                );
+                let mut events = self.refresh_tickets(&ticket_ids).await?;
+                events.push(Event::Notice(notice));
+                Ok(events)
+            }
+            Command::BulkAssign {
+                ticket_ids,
+                user_id,
+            } => {
+                let data = self
+                    .api
+                    .run::<ops::BulkAssignConversations>(
+                        ops::bulk_assign_conversations::Variables {
+                            conversation_ids: ticket_ids.clone(),
+                            user_id: Some(user_id),
+                        },
+                    )
+                    .await?;
+                let notice = Self::bulk_notice(
+                    ok(&data, "bulkAssignUserToConversation")?,
+                    ticket_ids.len(),
+                    "assigned",
+                );
+                let mut events = self.refresh_tickets(&ticket_ids).await?;
+                events.push(Event::Notice(notice));
+                Ok(events)
             }
             Command::DeskSend {
                 from,

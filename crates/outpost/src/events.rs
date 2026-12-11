@@ -89,7 +89,7 @@ pub fn kinds(e: &Event, snap: &Snapshot) -> Vec<&'static str> {
         Event::Resynced(_) => vec!["_resync"],
         // History pages and search answers are replies to the UI, not events.
         Event::ActivityAdded(a) if a.kind == ActivityKind::Reminder => vec!["reminder"],
-        Event::CustomEmojiUpdated(_) => vec![],
+        Event::CustomEmojiUpdated(_) | Event::Notice(_) => vec![],
         Event::MessagesLoaded { .. } | Event::SearchResults { .. } | Event::ActivityAdded(_) => {
             vec![]
         }

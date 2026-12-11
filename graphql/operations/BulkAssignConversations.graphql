@@ -1,0 +1,7 @@
+mutation BulkAssignConversations($conversationIds: [ID!]!, $userId: ID) {
+  bulkAssignUserToConversation(conversationIds: $conversationIds, userId: $userId) {
+    __typename
+    ... on BulkActionResult { succeeded failed { conversationId code } }
+    ... on Error { errorCode errorMessage }
+  }
+}

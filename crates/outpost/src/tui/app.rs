@@ -244,6 +244,8 @@ pub struct App {
     pub mark_read: outpost_core::config::MarkRead,
     /// A newer outpost release, when one is out.
     pub update_available: Option<String>,
+    /// Desk conversations marked with `x` for a bulk action.
+    pub marked: Vec<Id>,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -324,6 +326,7 @@ impl App {
             searches: Default::default(),
             mark_read: Default::default(),
             update_available: None,
+            marked: Vec::new(),
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -1399,6 +1402,13 @@ impl App {
                 None => return self.say(format!("`{w}`: use 30m, 2h, 1d, tomorrow or 14:30")),
             },
         };
+        if !self.marked.is_empty() {
+            return vec![Command::BulkTicketStatus {
+                ticket_ids: std::mem::take(&mut self.marked),
+                status: TicketStatus::Snoozed,
+                until,
+            }];
+        }
         vec![Command::SetTicketStatus {
             ticket_id: t.id,
             status: TicketStatus::Snoozed,
@@ -1522,6 +1532,29 @@ impl App {
                 }
             }
             Action::Open => return self.open(),
+            Action::Back if self.tab == Tab::Desk && !self.marked.is_empty() => {
+                self.marked.clear();
+                return self.say("marks cleared".into());
+            }
+            Action::ToggleMark => {
+                if self.tab == Tab::Desk
+                    && let Some(id) = self.selected_ticket().map(|t| t.id.clone())
+                {
+                    match self.marked.iter().position(|m| *m == id) {
+                        Some(i) => {
+                            self.marked.remove(i);
+                        }
+                        None => self.marked.push(id),
+                    }
+                    // On to the next one, like marking in a mail client.
+                    self.ticket_sel =
+                        (self.ticket_sel + 1).min(self.visible_tickets().len().saturating_sub(1));
+                    let n = self.marked.len();
+                    return self.say(format!(
+                        "{n} marked · x marks more · c s O A act on all · esc clears"
+                    ));
+                }
+            }
             Action::Back => {
                 if self.focus == Focus::Thread || self.thread.is_some() {
                     self.thread = None;
@@ -1699,6 +1732,14 @@ impl App {
                     self.tag_sel = 0;
                     self.mode = Mode::Tags;
                 }
+            }
+            Action::TicketAssignMe if self.tab == Tab::Desk && !self.marked.is_empty() => {
+                let ticket_ids = std::mem::take(&mut self.marked);
+                self.self_assigned.extend(ticket_ids.iter().cloned());
+                return vec![Command::BulkAssign {
+                    ticket_ids,
+                    user_id: self.data.me.clone(),
+                }];
             }
             Action::TicketAssignMe => {
                 if self.tab == Tab::Desk
@@ -1909,6 +1950,13 @@ impl App {
     fn ticket_status(&mut self, status: TicketStatus) -> Vec<Command> {
         if self.tab != Tab::Desk {
             return vec![];
+        }
+        if !self.marked.is_empty() {
+            return vec![Command::BulkTicketStatus {
+                ticket_ids: std::mem::take(&mut self.marked),
+                status,
+                until: None,
+            }];
         }
         match self.selected_ticket() {
             Some(t) if t.status != status => vec![Command::SetTicketStatus {
@@ -2349,6 +2397,7 @@ impl App {
                     .min(self.visible_tickets().len().saturating_sub(1));
             }
             Event::CustomEmojiUpdated(names) => self.data.custom_emoji = names,
+            Event::Notice(text) => self.flash = Some((text, Instant::now())),
             Event::ActivityAdded(a) => {
                 if a.kind == ActivityKind::Reminder {
                     let place = match &a.target {
@@ -2698,6 +2747,47 @@ mod tests {
         let general = a.data.channels.iter().find(|c| c.id == "general").unwrap();
         assert_eq!((general.unread, general.mentions), (1, 1));
         assert_eq!(a.data.activity.len(), before + 1);
+    }
+
+    #[test]
+    fn marked_conversations_change_together() {
+        let mut a = app();
+        typed(&mut a, "3");
+        let first = a.visible_tickets()[0].id.clone();
+        let second = a.visible_tickets()[1].id.clone();
+        typed(&mut a, "x");
+        typed(&mut a, "x");
+        assert_eq!(a.marked, vec![first.clone(), second.clone()]);
+        let cmds = typed(&mut a, "c");
+        assert!(
+            matches!(&cmds[..], [Command::BulkTicketStatus { ticket_ids, status: TicketStatus::Closed, until: None }]
+                if *ticket_ids == vec![first.clone(), second.clone()]),
+            "{cmds:?}"
+        );
+        assert!(a.marked.is_empty());
+        // Esc clears marks; without marks, c acts on the selected one only.
+        typed(&mut a, "x");
+        a.on_key(code(KeyCode::Esc));
+        assert!(a.marked.is_empty());
+        assert!(matches!(
+            &typed(&mut a, "c")[..],
+            [Command::SetTicketStatus { .. }]
+        ));
+        // Snooze with marks takes the time for all of them.
+        typed(&mut a, "gg");
+        typed(&mut a, "x");
+        assert!(matches!(
+            &a.run_command("snooze 2h")[..],
+            [Command::BulkTicketStatus {
+                status: TicketStatus::Snoozed,
+                until: Some(_),
+                ..
+            }]
+        ));
+        a.on_event(Event::Notice(
+            "2 of 3 closed; 1 failed (ACCESS_DENIED)".into(),
+        ));
+        assert!(a.flash.as_ref().is_some_and(|(m, _)| m.contains("failed")));
     }
 
     #[test]

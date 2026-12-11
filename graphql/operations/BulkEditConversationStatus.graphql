@@ -1,0 +1,7 @@
+mutation BulkEditConversationStatus($conversationIds: [ID!]!, $status: ConversationStatus!, $snoozeTimestamp: String) {
+  bulkEditConversationStatus(conversationIds: $conversationIds, status: $status, snoozeTimestamp: $snoozeTimestamp) {
+    __typename
+    ... on BulkActionResult { succeeded failed { conversationId code } }
+    ... on Error { errorCode errorMessage }
+  }
+}

@@ -25,6 +25,8 @@ pub enum Action {
     CycleFocus,
     Open,
     Back,
+    /// Desk: mark or unmark the selected conversation for a bulk action.
+    ToggleMark,
     Insert,
     ReplyInThread,
     CommandLine,
@@ -80,6 +82,11 @@ static ACTIONS: &[(&str, Action, &str)] = &[
     ("cycle-focus", Action::CycleFocus, "cycle panes"),
     ("open", Action::Open, "open / jump / thread"),
     ("back", Action::Back, "close / back"),
+    (
+        "toggle-mark",
+        Action::ToggleMark,
+        "Desk: mark for a bulk action",
+    ),
     ("insert", Action::Insert, "write a message"),
     (
         "reply-thread",
@@ -161,6 +168,7 @@ static DEFAULTS: &[(&str, &str)] = &[
     ("tab", "cycle-focus"),
     ("enter", "open"),
     ("esc", "back"),
+    ("x", "toggle-mark"),
     ("i", "insert"),
     ("a", "insert"),
     ("r", "reply-thread"),

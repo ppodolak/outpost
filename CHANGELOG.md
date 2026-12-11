@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Bulk actions in Desk: mark conversations with `x`, then `c`/`s`/`O`/`A`
+  closes, snoozes, reopens or assigns them all in one request; the status bar
+  says how many succeeded and why any failed. `desk set ID ID … --status …`
+  from scripts.
+- Updated libraries (toml 1.x, sha2, getrandom, tokio-tungstenite).
+
 ## 0.3.0 — 2026-12-11
 
 - Tells you when a newer release is out: `⬆ version` in the header, a line

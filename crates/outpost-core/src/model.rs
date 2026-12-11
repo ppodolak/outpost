@@ -268,6 +268,8 @@ pub enum Event {
     ActivityAdded(Activity),
     /// The organisation's own emoji names changed.
     CustomEmojiUpdated(Vec<String>),
+    /// A line for the status bar, e.g. how a bulk action went.
+    Notice(String),
 }
 
 /// Requests from the UI to a backend. Serializable so unsent ones can wait
@@ -295,6 +297,18 @@ pub enum Command {
         /// Snoozed until (unix seconds); `None` snoozes for 4 hours.
         #[serde(default)]
         until: Option<i64>,
+    },
+    /// Help desk: one status for several conversations at once.
+    BulkTicketStatus {
+        ticket_ids: Vec<Id>,
+        status: TicketStatus,
+        /// Snoozed until (unix seconds); `None` snoozes for 4 hours.
+        until: Option<i64>,
+    },
+    /// Help desk: assign several conversations at once.
+    BulkAssign {
+        ticket_ids: Vec<Id>,
+        user_id: Id,
     },
     AssignTicket {
         ticket_id: Id,

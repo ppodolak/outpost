@@ -15,6 +15,18 @@ type AssignUserToConversation {
 
 union AssignUserToConversationErrorUnion = Error | AssignUserToConversation
 
+type BulkActionFailure {
+  conversationId: ID!
+  code: String!
+}
+
+type BulkActionResult {
+  succeeded: Int!
+  failed: [BulkActionFailure!]!
+}
+
+union BulkActionResultErrorUnion = Error | BulkActionResult
+
 type Channel {
   _id: String
   name: String
@@ -361,6 +373,8 @@ type Mutation {
   editConversation(conversationId: String!, users: [String], removeFromConversation: Boolean, setAsReadForCurrentUser: Boolean, sharedWith: [String], removeUserIds: [String]): EditConversationErrorUnion
   editConversationStatus(conversationId: String!, status: ConversationStatus!, prevStatus: ConversationStatus!, snoozeTimestamp: String, senderSocketId: String): EditConversationStatusErrorUnion
   assignUserToConversation(conversationId: String!, userId: String): AssignUserToConversationErrorUnion
+  bulkEditConversationStatus(conversationIds: [ID!]!, status: ConversationStatus!, snoozeTimestamp: String, senderSocketId: String): BulkActionResultErrorUnion
+  bulkAssignUserToConversation(conversationIds: [ID!]!, userId: ID, senderSocketId: String): BulkActionResultErrorUnion
   editConversationSubscription(conversationId: String!, lastSeenMsg: String!): EditConversationSubscriptionErrorUnion
   markThreadRead(threadId: String!, lastSeenReplyId: String): MarkThreadReadResultErrorUnion
   setMessageReminder(messageId: ID!, remindAt: String!): MessageReminderErrorUnion

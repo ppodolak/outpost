@@ -545,6 +545,27 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
         Command::SetTicketStatus {
             ticket_id, status, ..
         } => update_ticket(state, &ticket_id, |t| t.status = status),
+        Command::BulkTicketStatus {
+            ticket_ids, status, ..
+        } => {
+            let mut out: Vec<Event> = ticket_ids
+                .iter()
+                .flat_map(|id| update_ticket(state, id, |t| t.status = status))
+                .collect();
+            out.push(Event::Notice(format!("{} updated", ticket_ids.len())));
+            out
+        }
+        Command::BulkAssign {
+            ticket_ids,
+            user_id,
+        } => {
+            let mut out: Vec<Event> = ticket_ids
+                .iter()
+                .flat_map(|id| update_ticket(state, id, |t| t.assignee = Some(user_id.clone())))
+                .collect();
+            out.push(Event::Notice(format!("{} assigned", ticket_ids.len())));
+            out
+        }
         Command::AssignTicket { ticket_id, user_id } => {
             update_ticket(state, &ticket_id, |t| t.assignee = Some(user_id))
         }

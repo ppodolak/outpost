@@ -289,9 +289,10 @@ impl Cache {
                 Ok(())
             }
             // Emoji names are reloaded at start; nothing to keep.
-            Event::Typing { .. } | Event::SearchResults { .. } | Event::CustomEmojiUpdated(_) => {
-                Ok(())
-            }
+            Event::Typing { .. }
+            | Event::SearchResults { .. }
+            | Event::CustomEmojiUpdated(_)
+            | Event::Notice(_) => Ok(()),
             Event::MessageDeleted { message_id, .. } => {
                 self.conn
                     .execute("DELETE FROM messages WHERE id = ?1", [message_id])

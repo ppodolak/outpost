@@ -342,3 +342,21 @@ pub struct MessageReminders;
     variables_derives = "Debug, Clone"
 )]
 pub struct CustomEmojis;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/BulkEditConversationStatus.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct BulkEditConversationStatus;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/BulkAssignConversations.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct BulkAssignConversations;
