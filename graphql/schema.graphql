@@ -241,11 +241,13 @@ type Message {
   threadMeta: ThreadMeta
   content: String
   html: String
+  uiBlocks: [UiBlock!]
   isPinned: Boolean
   attachments: [MessageAttachment]
   reactions: [MessageReactions]
   tags: [String]
   linkPreview: MessageLinkPreview
+  ticketDraft: MessageTicketDraft
   systemMessageData: MessageSystemMessageData
   callDetails: MessageCallDetails
 }
@@ -408,6 +410,26 @@ type MessageSystemMessageData {
   tagNames: [String]
   emailAddresses: [String]
   topic: String
+}
+
+type MessageTicketDraft {
+  status: MessageTicketDraftStatus
+  title: String
+  issueType: String
+  priority: String
+  labels: [String!]
+  jiraKey: String
+  jiraUrl: String
+  failedReason: String
+}
+
+enum MessageTicketDraftStatus {
+  Drafting
+  Pending
+  Failed
+  Accepting
+  Accepted
+  Rejected
 }
 
 enum MessageType {
@@ -620,6 +642,11 @@ union TeamChatStatusErrorUnion = Error | TeamChatStatus
 type ThreadMeta {
   replyCount: Int!
   lastReplyAt: String
+}
+
+type UiBlock {
+  kind: String!
+  specJson: String!
 }
 
 scalar Upload

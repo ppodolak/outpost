@@ -215,6 +215,8 @@ pub fn message(m: &Value, channel_id: &str, me: &str) -> Message {
         reminder: None,
         system: system_note(m),
         link: link_preview(&m["linkPreview"]),
+        blocks: ui_blocks(&m["uiBlocks"]),
+        ticket_draft: ticket_draft(&m["ticketDraft"]),
         mentions_me: false,
     }
 }
@@ -390,6 +392,41 @@ pub fn system_note(m: &Value) -> Option<SystemNote> {
             vec![],
             true,
         ),
+    })
+}
+
+fn ui_blocks(v: &Value) -> Vec<UiBlock> {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| {
+            Some(UiBlock {
+                kind: opt(&b["kind"])?,
+                spec: opt(&b["specJson"])?,
+            })
+        })
+        .collect()
+}
+
+fn ticket_draft(v: &Value) -> Option<TicketDraft> {
+    let status = opt(&v["status"])?;
+    let list = |x: &Value| {
+        x.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    Some(TicketDraft {
+        status,
+        title: opt(&v["title"]),
+        issue_type: opt(&v["issueType"]),
+        priority: opt(&v["priority"]),
+        labels: list(&v["labels"]),
+        jira_key: opt(&v["jiraKey"]),
+        jira_url: opt(&v["jiraUrl"]),
+        failed_reason: opt(&v["failedReason"]),
     })
 }
 
@@ -607,6 +644,8 @@ pub fn decode(
                         reminder: None,
                         system: system_note(msg),
                         link: link_preview(&msg["linkPreview"]),
+                        blocks: ui_blocks(&msg["uiBlocks"]),
+                        ticket_draft: ticket_draft(&msg["ticketDraft"]),
                         mentions_me: mentions_me && action == "CreateMessage",
                     };
                     if m.id.is_empty() {

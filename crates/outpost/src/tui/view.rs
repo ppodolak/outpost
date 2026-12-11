@@ -630,6 +630,12 @@ fn message_lines(
         if let Some(l) = &m.link {
             lines.extend(link_preview_lines(l, body_w));
         }
+        for b in &m.blocks {
+            lines.extend(super::blocks::block_lines(b, body_w));
+        }
+        if let Some(d) = &m.ticket_draft {
+            lines.extend(super::blocks::ticket_draft_lines(d, body_w));
+        }
         for a in &m.attachments {
             // Only emoji with default emoji presentation: terminals agree they are 2 wide (ADR-0015).
             let icon = if a.mime.starts_with("image/") {

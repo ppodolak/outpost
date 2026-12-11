@@ -1,6 +1,7 @@
 //! Full-screen client (ADR-0008, ADR-0014).
 
 mod app;
+mod blocks;
 mod clipboard;
 mod keymap;
 mod markdown;

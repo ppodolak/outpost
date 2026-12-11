@@ -16,6 +16,8 @@ query Messages($conversationId: String!, $threadId: String, $limit: Int!, $previ
           systemMessageData { type snoozeTimestamp assigneeId relatedIds tagNames emailAddresses topic }
           callDetails { status direction mode durationSec }
           linkPreview { url title description siteName }
+          uiBlocks { kind specJson }
+          ticketDraft { status title issueType priority labels jiraKey jiraUrl failedReason }
         }
       }
       pageInfo { prevCursor nextCursor hasNextPage hasPrevPage messagesLimitOccured }

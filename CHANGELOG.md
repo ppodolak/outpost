@@ -8,6 +8,12 @@
   "pause notifications" in Inbox silences everything. Change it with
   `:notify all|mentions|mute` (or the palette, or `chat notify`); it's saved
   in Inbox, so the web app agrees. Muted conversations show 🔕.
+- AI teammate visuals: tables with aligned columns, headline figures with
+  ▲/▼ changes, bar charts and sparklines for trends. Interactive cards say to
+  open them in Inbox.
+- Jira tickets drafted from a message show as a card: title, type,
+  priority, labels, where the draft stands, and the Jira key and link once
+  it's created.
 
 ## 0.4.4 — 2026-12-11
 

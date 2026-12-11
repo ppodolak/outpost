@@ -51,6 +51,8 @@ fn msg(id: &str, channel: &str, author: &str, at: i64, text: &str) -> Message {
         reminder: None,
         system: None,
         link: None,
+        blocks: vec![],
+        ticket_draft: None,
         mentions_me: false,
     }
 }
@@ -174,6 +176,19 @@ pub fn snapshot(now: i64) -> Snapshot {
         description: Some("What to check when clients reconnect in waves, and how backoff with jitter spreads them out.".into()),
         site: Some("Team wiki".into()),
     });
+    // A Jira ticket drafted from a message, waiting for review.
+    if let Some(b) = backend.iter_mut().find(|m| m.id == "b5") {
+        b.ticket_draft = Some(TicketDraft {
+            status: "Pending".into(),
+            title: Some("Check socket reconnect numbers after the deploy".into()),
+            issue_type: Some("Task".into()),
+            priority: Some("Medium".into()),
+            labels: vec!["backend".into()],
+            jira_key: None,
+            jira_url: None,
+            failed_reason: None,
+        });
+    }
     // Events read as one quiet line.
     let mut joined = msg("b5j", "backend", "kasia", now - 30 * min, "");
     joined.system = Some(SystemNote {
@@ -504,7 +519,18 @@ pub async fn run(
                         "Here is what I found about **{}**:\n- the rollback runbook is pinned in #releases\n- reconnects dropped to `90/h` after the fix\n\n_(demo answer: in a real workspace your AI teammate replies here)_",
                         question.chars().take(60).collect::<String>()
                     );
-                    let m = msg(&id(), &channel, "bot", now(), &answer);
+                    let mut m = msg(&id(), &channel, "bot", now(), &answer);
+                    // AI teammates add visuals; the demo shows figures and a chart.
+                    m.blocks = vec![
+                        UiBlock {
+                            kind: "kpis".into(),
+                            spec: r#"{"items":[{"label":"Reconnects","value":90,"unit":"/h","deltaPercent":-92.5},{"label":"Error rate","value":0.4,"unit":"%","deltaPercent":-61}]}"#.into(),
+                        },
+                        UiBlock {
+                            kind: "chart".into(),
+                            spec: r#"{"type":"line","title":"Reconnects this week","unit":"/h","labels":["Mon","Sun"],"series":[{"name":"prod","values":[1200,1150,980,640,210,95,90]}]}"#.into(),
+                        },
+                    ];
                     state.messages.entry(channel).or_default().push(m.clone());
                     if events.send(Event::MessageCreated(m)).await.is_err() { return; }
                 }

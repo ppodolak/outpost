@@ -127,6 +127,12 @@ pub struct Message {
     /// The page a link in the message points to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub link: Option<LinkPreview>,
+    /// An AI teammate's visuals: tables, figures, charts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<UiBlock>,
+    /// A Jira ticket drafted from this message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket_draft: Option<TicketDraft>,
     /// The author @mentioned you (or @all). Known from live events only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mentions_me: bool,
@@ -145,6 +151,28 @@ pub struct SystemNote {
 
 fn yes() -> bool {
     true
+}
+
+/// One visual from an AI teammate: `kind` (`table`, `kpis`, `chart`, …) and
+/// its spec as Inbox stores it (JSON).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UiBlock {
+    pub kind: String,
+    pub spec: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TicketDraft {
+    /// Drafting, Pending, Accepting, Accepted, Rejected or Failed.
+    pub status: String,
+    pub title: Option<String>,
+    pub issue_type: Option<String>,
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub labels: Vec<String>,
+    pub jira_key: Option<String>,
+    pub jira_url: Option<String>,
+    pub failed_reason: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
