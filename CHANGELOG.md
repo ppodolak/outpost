@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 — 2026-12-11
 
 - Analytics: a fourth tab (`4`) with Inbox's help desk reports: new,
   replied and closed conversations, replies, median first-response,
