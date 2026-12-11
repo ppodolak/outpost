@@ -2427,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "outpost"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2450,7 +2450,7 @@ dependencies = [
 
 [[package]]
 name = "outpost-core"
-version = "0.4.3"
+version = "0.4.4"
 dependencies = [
  "ElasticEmailInbox",
  "anyhow",

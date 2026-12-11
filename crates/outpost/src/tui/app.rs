@@ -697,9 +697,10 @@ impl App {
     pub fn load_requests(&mut self) -> Vec<Command> {
         let mut out = Vec::new();
         let channel = self.current_channel().map(|c| c.id.clone());
+        // Once per session for every channel opened, cached or not: the cache
+        // may hold only a few messages that arrived live, or a stale page.
         if self.tab == Tab::Chat
             && let Some(id) = channel
-            && !self.data.messages.contains_key(&id)
             && self.requested.insert(id.clone())
         {
             out.push(Command::LoadChannel { channel_id: id });
@@ -2324,6 +2325,16 @@ impl App {
                 channel_id,
                 mut messages,
             } => {
+                // Keep what arrived live while the page loaded (newer than it, not in it).
+                let newest = messages.iter().map(|m| m.at).max().unwrap_or(i64::MIN);
+                if let Some(old) = self.data.messages.get(&channel_id) {
+                    let extra: Vec<Message> = old
+                        .iter()
+                        .filter(|o| o.at >= newest && !messages.iter().any(|m| m.id == o.id))
+                        .cloned()
+                        .collect();
+                    messages.extend(extra);
+                }
                 messages.sort_by_key(|m| m.at);
                 self.data.messages.insert(channel_id.clone(), messages);
                 if self.current_channel().is_some_and(|c| c.id == channel_id) && self.follow {
@@ -2766,11 +2777,17 @@ mod tests {
         assert_eq!(a.palette_items()[0].label, "#support-team");
         let cmds = a.on_key(code(KeyCode::Enter));
         assert_eq!(a.current_channel().unwrap().id, "support");
+        // Marked read, and its history loaded fresh.
         assert_eq!(
             cmds,
-            vec![Command::MarkRead {
-                channel_id: "support".into()
-            }]
+            vec![
+                Command::MarkRead {
+                    channel_id: "support".into()
+                },
+                Command::LoadChannel {
+                    channel_id: "support".into()
+                }
+            ]
         );
     }
 
@@ -2816,6 +2833,38 @@ mod tests {
             matches!(&cmds[..], [Command::DeskReply { ticket_id, text, note: false, recipients: None, .. }]
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
             "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn opening_a_channel_loads_its_history_even_with_something_cached() {
+        let mut a = app();
+        // A live message arrived for #releases before it was ever opened.
+        let mut m = a.data.messages["backend"][0].clone();
+        m.id = "live-1".into();
+        m.channel_id = "releases".into();
+        a.data.messages.insert("releases".into(), vec![m]);
+        a.requested.clear();
+        let i = a
+            .data
+            .channels
+            .iter()
+            .position(|c| c.id == "releases")
+            .unwrap();
+        let cmds = a.apply(Action::OpenChannel(i));
+        let mut all = cmds;
+        all.extend(a.load_requests());
+        assert!(
+            all.iter().any(
+                |c| matches!(c, Command::LoadChannel { channel_id } if channel_id == "releases")
+            ),
+            "{all:?}"
+        );
+        // Asked once per session, not on every redraw.
+        assert!(
+            !a.load_requests()
+                .iter()
+                .any(|c| matches!(c, Command::LoadChannel { .. }))
         );
     }
 

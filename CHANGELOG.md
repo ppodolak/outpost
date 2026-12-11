@@ -1,9 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.4.4 — 2026-12-11
 
 - Fixed: the status dots next to people in Direct messages always showed
   offline with a real Inbox (they were looked up by name instead of by user).
+- Fixed: a channel could open empty (or with only its newest message) when
+  something for it was already cached, e.g. a message that arrived live
+  before you opened it. Opening a channel now always loads its history once
+  per session, keeping anything that arrives meanwhile.
 
 ## 0.4.3 — 2026-12-11
 
