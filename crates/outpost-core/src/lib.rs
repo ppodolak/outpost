@@ -9,6 +9,7 @@ pub mod creds;
 pub mod demo;
 pub mod error;
 pub mod graphql;
+pub mod link_handler;
 pub mod live;
 pub mod model;
 pub mod ops;

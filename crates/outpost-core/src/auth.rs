@@ -552,6 +552,9 @@ pub async fn login_handoff(
         "{api}/native/login?challenge={}&client=desktop",
         pkce_challenge(&verifier)
     );
+    // No Inbox app here: receive the sign-in link ourselves, from any browser.
+    // Undone when this function returns (the value is dropped).
+    let handler = crate::link_handler::register();
     let opened = open && open_browser(&url).await;
     eprintln!("Signing in to Inbox ({api}), the way the Inbox desktop app does.\n");
     if opened {
@@ -561,19 +564,29 @@ pub async fn login_handoff(
     } else {
         eprintln!("1. Open this address in a browser and sign in:\n\n     {url}\n");
     }
-    eprintln!(
-        "2. The page then says \"Returning to the Inbox app…\". If the browser offers to open the\n   \
+    if handler.is_some() {
+        eprintln!(
+            "2. When the browser asks to open \"Outpost Sign-in\" (or \"outpost sign-in\"), allow it:\n   \
+            that hands the sign-in link straight to outpost. Nothing to copy.\n   \
+            (If it doesn't ask: copy the \"open it manually\" link, or the inbox://… address the\n   \
+            browser shows, and outpost picks it up from the clipboard.)\n"
+        );
+    } else {
+        eprintln!(
+            "2. The page then says \"Returning to the Inbox app…\". If the browser offers to open the\n   \
             Inbox app, decline: the app would use up the one-time link.\n\
          3. Right-click \"open it manually\" → Copy Link. outpost picks it up from the clipboard\n   \
             (or paste it here and press Enter). The link works once, for one minute.\n   \
             No link, but an error like \"can't open the page inbox://…\"? Copy that error text\n   \
             (or the inbox://… address): it carries the same link.\n"
-    );
+        );
+    }
     let tty = std::io::IsTerminal::is_terminal(&std::io::stdin());
     let before = read_clipboard().await.unwrap_or_default();
     let code = tokio::select! {
         line = read_pasted_line(), if tty => parse_handoff_code(&line?)?,
         code = watch_clipboard_for_code(before) => code,
+        code = watch_link_file(), if handler.is_some() => code,
         _ = tokio::time::sleep(LOGIN_TIMEOUT) => {
             return Err(Error::Config("timed out waiting for the sign-in link".into()));
         }
@@ -707,6 +720,20 @@ async fn read_clipboard() -> Option<String> {
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// Waits for the browser to hand the link to `outpost handoff-link`.
+async fn watch_link_file() -> String {
+    let path = crate::link_handler::link_file();
+    loop {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let _ = std::fs::remove_file(&path);
+            if let Ok(code) = parse_handoff_code(&text) {
+                return code;
+            }
+        }
+    }
 }
 
 /// Waits until the clipboard holds new text with an `inbox://…?code=…` link

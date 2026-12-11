@@ -48,6 +48,9 @@ enum Cmd {
         #[arg(long)]
         format: Option<String>,
     },
+    /// Receives a sign-in link from the browser during `outpost login` (internal).
+    #[command(hide = true, name = "handoff-link")]
+    HandoffLink { url: String },
     /// Print live events as JSON lines until interrupted; `[[hooks]]` run too.
     Watch {
         /// Only these event types (comma-separated), e.g. mention,dm,desk.assigned.
@@ -180,7 +183,10 @@ async fn main() -> ExitCode {
     // After a command in a terminal (not the client, `watch`, or JSON for scripts): a newer release?
     let notify_update = cli.cmd.is_some()
         && !cli.json
-        && !matches!(cli.cmd, Some(Cmd::Watch { .. } | Cmd::Debug { .. }))
+        && !matches!(
+            cli.cmd,
+            Some(Cmd::Watch { .. } | Cmd::Debug { .. } | Cmd::HandoffLink { .. })
+        )
         && std::io::stderr().is_terminal()
         && config::load().map(|c| c.ui.update_check).unwrap_or(true);
     let mut result = run(cli).await;
@@ -243,6 +249,7 @@ async fn run(cli: Cli) -> Result<()> {
         Cmd::Chat { cmd } => cli::chat(cmd, demo, profile, json).await,
         Cmd::Desk { cmd } => cli::desk(cmd, demo, profile, json).await,
         Cmd::Unread { cache, format } => cli::unread(demo, profile, json, cache, format).await,
+        Cmd::HandoffLink { url } => outpost_core::link_handler::receive(&url).map_err(Error::from),
         Cmd::Watch {
             types,
             api_key: true,

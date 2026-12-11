@@ -139,10 +139,14 @@ Signed in to `prod` as you@yourcompany.com.
 
 **Good to know**
 
-- On a computer without the Inbox desktop app, some browsers (Safari) replace
-  the page with an error such as *"can't open the page inbox://auth?code=…"*.
-  The link is in that message: select and copy the error text (or the
-  `inbox://…` address), and outpost takes the code from it.
+- **No Inbox desktop app on this computer?** Then outpost receives the link
+  itself, in any browser: while `outpost login` waits, it registers as the
+  handler for Inbox sign-in links. When the browser asks to open "Outpost
+  Sign-in", allow it, and there's nothing to copy. The registration is removed
+  when sign-in ends.
+- Copying works everywhere too: the "open it manually" link, the `inbox://…`
+  address, or a browser's whole error message such as *"can't open the page
+  inbox://auth?code=…"*. outpost takes the code from any of them.
 - If the Inbox desktop app is installed, your browser may hand the link to it,
   which uses up the code. Sign in through Safari, which asks first, and click
   **Don't Allow**: `BROWSER="open -a Safari" outpost login`.
