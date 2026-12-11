@@ -983,6 +983,13 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
                 _ => unreachable!(),
             };
             let ticket = find(src.snap(), &id)?;
+            if ticket.channel != outpost_core::model::TicketChannel::Email
+                && (all || !to.is_empty() || !cc.is_empty() || !bcc.is_empty())
+            {
+                return Err(Error::Config(
+                    "--all, --to, --cc and --bcc are for email; this conversation is a live chat or SMS".into(),
+                ));
+            }
             let text = body(text)?;
             if text.trim().is_empty() && files.is_empty() {
                 return Err(Error::Config("nothing to send".into()));

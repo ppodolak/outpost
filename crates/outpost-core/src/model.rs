@@ -219,6 +219,18 @@ pub struct Ticket {
     pub tags: Vec<String>,
     pub unread: bool,
     pub messages: Vec<TicketMessage>,
+    /// How the customer reached you; replies go back the same way.
+    #[serde(default)]
+    pub channel: TicketChannel,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TicketChannel {
+    #[default]
+    Email,
+    LiveChat,
+    Sms,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

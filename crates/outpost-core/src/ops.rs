@@ -360,3 +360,12 @@ pub struct BulkEditConversationStatus;
     variables_derives = "Debug, Clone"
 )]
 pub struct BulkAssignConversations;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/CreateLiveChatMessage.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct CreateLiveChatMessage;

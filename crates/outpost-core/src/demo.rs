@@ -312,6 +312,7 @@ pub fn snapshot(now: i64) -> Snapshot {
             note: false,
             ..Default::default()
         }],
+        channel: TicketChannel::Email,
     };
     let mut tickets = vec![
         ticket(
@@ -355,6 +356,20 @@ pub fn snapshot(now: i64) -> Snapshot {
             "Just wanted to say the export works now. Thanks!",
         ),
     ];
+    // A visitor on the website's live chat: replies go back to the chat, not by email.
+    let mut chat = ticket(
+        "t5",
+        "Visitor 4821",
+        "Do you ship to Norway?",
+        5 * min,
+        None,
+        &[],
+        true,
+        "Hi! Do you ship to Norway, and how long does it take?",
+    );
+    chat.channel = TicketChannel::LiveChat;
+    chat.inbox = "website chat".into();
+    tickets.push(chat);
     tickets[1].messages.push(TicketMessage {
         from: "you".into(),
         at: now - 30 * min,

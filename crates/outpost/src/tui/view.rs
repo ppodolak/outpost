@@ -293,6 +293,10 @@ fn draw_status(f: &mut Frame, app: &App, area: Rect) {
             Some(p) => {
                 let what = if p.compose.note {
                     "add internal note".to_owned()
+                } else if p.compose.channel == outpost_core::model::TicketChannel::LiveChat {
+                    "send chat reply".to_owned()
+                } else if p.compose.channel == outpost_core::model::TicketChannel::Sms {
+                    "send text message".to_owned()
                 } else if let Some((from, subject)) = &p.header {
                     format!(
                         "send \"{subject}\" from {from} to {}",
@@ -1067,7 +1071,19 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect) {
             dot,
             Span::styled(pad(&ago(t.waiting_since), 8), wait_style),
             Span::raw(" "),
-            Span::styled(pad(&t.customer, 18), row_style),
+            Span::styled(
+                pad(
+                    &match t.channel {
+                        outpost_core::model::TicketChannel::LiveChat => {
+                            format!("💬 {}", t.customer)
+                        }
+                        outpost_core::model::TicketChannel::Sms => format!("📱 {}", t.customer),
+                        outpost_core::model::TicketChannel::Email => t.customer.clone(),
+                    },
+                    18,
+                ),
+                row_style,
+            ),
             Span::raw(" "),
             Span::styled(pad(&clean(&t.subject), subject_w), row_style),
             Span::raw(" "),

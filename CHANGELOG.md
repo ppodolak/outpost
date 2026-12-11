@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 — 2026-12-11
+
+- Fixed: a message you sent could appear twice (the server's copy coming
+  back over the live connection was added again instead of replacing it).
+- Live chat and SMS conversations in Desk: marked 💬 and 📱; `r` replies in
+  the same channel as plain text (no To/Cc header), "send chat reply" /
+  "send text message" to confirm. Reply-all and forward stay email-only.
+
 ## 0.4.0 — 2026-12-11
 
 - Sign-in works in every browser on a computer without the Inbox desktop

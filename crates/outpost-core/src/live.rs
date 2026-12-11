@@ -210,6 +210,11 @@ pub fn ticket(c: &Value) -> Ticket {
         tags: vec![],
         unread: c["myReadState"]["unread"] == true || c["unreadCount"].as_u64().unwrap_or(0) > 0,
         messages: vec![],
+        channel: match c["channel"]["type"].as_str() {
+            Some("LiveChat") => TicketChannel::LiveChat,
+            Some("Sms") => TicketChannel::Sms,
+            _ => TicketChannel::Email,
+        },
     }
 }
 
@@ -355,7 +360,10 @@ pub fn ticket_message(m: &Value) -> TicketMessage {
     TicketMessage {
         system: system_note(m),
         id: s(&m["_id"]),
-        outgoing: m["type"] == "EmailOut",
+        outgoing: matches!(
+            m["type"].as_str(),
+            Some("EmailOut" | "LiveChatOut" | "SmsOut")
+        ),
         to: list(&m["emailDetails"]["to"]),
         cc: list(&m["emailDetails"]["cc"]),
         tags: list(&m["tags"]),
@@ -1083,13 +1091,39 @@ impl Live {
                 recipients,
             } => {
                 use ops::create_message::{MessageStatus, MessageType, Variables};
+                let channel = self
+                    .state
+                    .tickets
+                    .iter()
+                    .find(|t| t.id == ticket_id)
+                    .map(|t| t.channel)
+                    .unwrap_or_default();
+                // A live chat reply goes through its own mutation, as Inbox's apps do.
+                if channel == TicketChannel::LiveChat && !note {
+                    use ops::create_live_chat_message as lc;
+                    let data = self
+                        .api
+                        .run_with_files::<ops::CreateLiveChatMessage>(
+                            lc::Variables {
+                                conversation_id: ticket_id.clone(),
+                                type_: lc::MessageType::LiveChatOut,
+                                status: lc::MessageStatus::Sent,
+                                content: Some(text),
+                                attachments: None,
+                            },
+                            &files,
+                        )
+                        .await?;
+                    mutation_ok(&data, "createLiveChatMessage")?;
+                    return self.refresh_ticket(&ticket_id).await;
+                }
                 // Without recipients the server addresses the reply from the conversation (as the web app does).
                 let vars = Variables {
                     conversation_id: ticket_id.clone(),
-                    type_: if note {
-                        MessageType::Note
-                    } else {
-                        MessageType::EmailOut
+                    type_: match (note, channel) {
+                        (true, _) => MessageType::Note,
+                        (false, TicketChannel::Sms) => MessageType::SmsOut,
+                        (false, _) => MessageType::EmailOut,
                     },
                     status: MessageStatus::Sent,
                     content: Some(text),
@@ -1098,8 +1132,9 @@ impl Live {
                     thread_id: None,
                     send_to_channel: None,
                     attachments: None,
-                    email_details: recipients.map(|r| {
-                        ops::create_message::MessageEmailDetailsInput {
+                    // To/Cc/Bcc belong to email only.
+                    email_details: recipients.filter(|_| channel == TicketChannel::Email).map(
+                        |r| ops::create_message::MessageEmailDetailsInput {
                             mail_msg_id: None,
                             in_reply_to: None,
                             reply_to: None,
@@ -1108,8 +1143,8 @@ impl Live {
                             cc: Some(r.cc.into_iter().map(Some).collect()),
                             bcc: Some(r.bcc.into_iter().map(Some).collect()),
                             subject: None,
-                        }
-                    }),
+                        },
+                    ),
                     sender_socket_id: None,
                     client_message_id: Some(client_id()),
                 };
@@ -1632,12 +1667,19 @@ impl Live {
 
     async fn on_socket(&mut self, d: Decoded) -> Result<Vec<Event>> {
         match d {
-            Decoded::Event(e) => {
+            Decoded::Event(mut e) => {
                 match &e {
                     Event::MessageCreated(m) | Event::MessageUpdated(m) => {
                         let list = self.state.messages.entry(m.channel_id.clone()).or_default();
                         match list.iter_mut().find(|x| x.id == m.id) {
-                            Some(slot) => *slot = m.clone(),
+                            Some(slot) => {
+                                // Already here (your own message, applied from the send's
+                                // answer, coming back over the socket): an update, not a new one.
+                                *slot = m.clone();
+                                if let Event::MessageCreated(m) = e {
+                                    e = Event::MessageUpdated(m);
+                                }
+                            }
                             None => list.push(m.clone()),
                         }
                     }

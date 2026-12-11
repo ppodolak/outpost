@@ -6,7 +6,7 @@ query HelpdeskConversations($status: String, $limit: Int!, $nextCursor: String, 
         __typename
         ... on Conversation {
           _id name title status waitingSince snoozeTimestamp lastMessageAt unreadCount
-          channel { _id name inboxEmailAddress }
+          channel { _id name inboxEmailAddress type }
           assignee { _id displayName }
           myReadState { unread }
         }

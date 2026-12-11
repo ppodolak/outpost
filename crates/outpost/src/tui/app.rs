@@ -105,6 +105,8 @@ pub struct DeskCompose {
     pub forward: Option<Id>,
     /// A new email (no conversation yet): From and Subject are in the editor.
     pub new_email: bool,
+    /// Email gets a To/Cc/Bcc header; live chat and SMS are just the text.
+    pub channel: outpost_core::model::TicketChannel,
     /// Recipients the header block started with.
     pub defaults: Recipients,
 }
@@ -1978,7 +1980,8 @@ impl App {
         };
         // Desk replies go out as email: parse the header, then confirm (ADR-0010).
         let mut header = None;
-        let parsed = if compose.note {
+        let parsed = if compose.note || compose.channel != outpost_core::model::TicketChannel::Email
+        {
             Ok((compose.defaults.clone(), text.trim().to_owned()))
         } else if compose.new_email {
             outpost_core::compose::parse_new_email(&text).map(|(from, subject, r, body)| {
@@ -2034,7 +2037,11 @@ impl App {
         let Some(t) = self.selected_ticket().cloned() else {
             return vec![];
         };
-        let defaults = if note {
+        let email = t.channel == outpost_core::model::TicketChannel::Email;
+        if all && !email {
+            return self.say("reply-all is for email; r replies to this chat".into());
+        }
+        let defaults = if note || !email {
             Recipients::default()
         } else {
             outpost_core::compose::reply_recipients(&t, all)
@@ -2047,13 +2054,14 @@ impl App {
             forward: None,
             new_email: false,
             defaults: defaults.clone(),
+            channel: t.channel,
         };
         let draft = self
             .drafts
             .get(&compose.draft_key())
             .filter(|d| !d.trim().is_empty())
             .cloned();
-        self.composer = match (draft, note) {
+        self.composer = match (draft, note || !email) {
             (Some(d), _) => d,
             (None, true) => String::new(),
             (None, false) => outpost_core::compose::header_template(&defaults, ""),
@@ -2076,6 +2084,7 @@ impl App {
             note: false,
             forward: None,
             new_email: true,
+            channel: Default::default(),
             defaults: Recipients::default(),
         };
         self.composer = self
@@ -2094,6 +2103,9 @@ impl App {
         let Some(t) = self.selected_ticket().cloned() else {
             return vec![];
         };
+        if t.channel != outpost_core::model::TicketChannel::Email {
+            return self.say("forwarding is for email conversations".into());
+        }
         let Some(m) = t
             .messages
             .iter()
@@ -2109,6 +2121,7 @@ impl App {
             note: false,
             forward: Some(m.id.clone()),
             new_email: false,
+            channel: Default::default(),
             defaults: Recipients::default(),
         };
         self.composer = self
@@ -2467,6 +2480,16 @@ impl App {
     }
 
     fn message_created(&mut self, m: Message) {
+        // A message already on screen (sent here, then echoed back) is replaced, never shown twice.
+        if let Some(slot) = self
+            .data
+            .messages
+            .get_mut(&m.channel_id)
+            .and_then(|l| l.iter_mut().find(|x| x.id == m.id))
+        {
+            *slot = m;
+            return;
+        }
         // Events ("joined the channel", calls) are shown, never announced or counted.
         let event = m.system.is_some();
         if m.author_id != self.data.me && !event {
@@ -2749,6 +2772,59 @@ mod tests {
         let general = a.data.channels.iter().find(|c| c.id == "general").unwrap();
         assert_eq!((general.unread, general.mentions), (1, 1));
         assert_eq!(a.data.activity.len(), before + 1);
+    }
+
+    #[test]
+    fn live_chat_replies_are_plain_text() {
+        let mut a = app();
+        typed(&mut a, "3");
+        let i = a
+            .visible_tickets()
+            .iter()
+            .position(|t| t.id == "t5")
+            .unwrap();
+        a.ticket_sel = i;
+        // Reply-all and forward are for email.
+        typed(&mut a, "R");
+        assert!(!a.editor_request);
+        typed(&mut a, "F");
+        assert!(!a.editor_request);
+        typed(&mut a, "r");
+        assert!(
+            a.editor_request && a.composer.is_empty(),
+            "no To/Cc header: {:?}",
+            a.composer
+        );
+        a.editor_request = false;
+        a.set_composer_from_editor("Yes, 3 to 5 days.".into());
+        assert_eq!(a.mode, Mode::Confirm);
+        let cmds = typed(&mut a, "y");
+        assert!(
+            matches!(&cmds[..], [Command::DeskReply { ticket_id, text, note: false, recipients: None, .. }]
+                if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn a_message_arriving_twice_is_shown_once() {
+        let mut a = app();
+        let mut m = a.data.messages["backend"][0].clone();
+        m.id = "sent-1".into();
+        m.author_id = "me".into();
+        m.text = "deploy is out".into();
+        let before = a.data.messages["backend"].len();
+        a.on_event(Event::MessageCreated(m.clone()));
+        // The same message again, e.g. echoed back over the socket after the send.
+        m.text = "deploy is out (server copy)".into();
+        a.on_event(Event::MessageCreated(m));
+        let list = &a.data.messages["backend"];
+        assert_eq!(list.len(), before + 1);
+        assert_eq!(list.iter().filter(|x| x.id == "sent-1").count(), 1);
+        assert_eq!(
+            list.iter().find(|x| x.id == "sent-1").unwrap().text,
+            "deploy is out (server copy)"
+        );
     }
 
     #[test]

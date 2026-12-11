@@ -199,6 +199,7 @@ mod tests {
                 &["support@x.io", "boss@acme.io"],
                 &["Jan@acme.io", "accounts@acme.io"],
             )],
+            channel: Default::default(),
         }
     }
 
