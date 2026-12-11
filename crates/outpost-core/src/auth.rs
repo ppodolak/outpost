@@ -565,7 +565,9 @@ pub async fn login_handoff(
         "2. The page then says \"Returning to the Inbox app…\". If the browser offers to open the\n   \
             Inbox app, decline: the app would use up the one-time link.\n\
          3. Right-click \"open it manually\" → Copy Link. outpost picks it up from the clipboard\n   \
-            (or paste it here and press Enter). The link works once, for one minute.\n"
+            (or paste it here and press Enter). The link works once, for one minute.\n   \
+            No link, but an error like \"can't open the page inbox://…\"? Copy that error text\n   \
+            (or the inbox://… address): it carries the same link.\n"
     );
     let tty = std::io::IsTerminal::is_terminal(&std::io::stdin());
     let before = read_clipboard().await.unwrap_or_default();
@@ -707,8 +709,8 @@ async fn read_clipboard() -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// Waits until the clipboard holds a new `inbox://callback?code=…` link.
-/// Only text in exactly that shape is used; anything else is ignored.
+/// Waits until the clipboard holds new text with an `inbox://…?code=…` link
+/// in it. Only that code is taken; anything else on the clipboard is ignored.
 async fn watch_clipboard_for_code(before: String) -> String {
     loop {
         tokio::time::sleep(Duration::from_millis(400)).await;
@@ -716,8 +718,9 @@ async fn watch_clipboard_for_code(before: String) -> String {
             continue;
         };
         let now = now.trim();
+        // The link, or a browser's error text around it ("can't open inbox://…").
         if now != before.trim()
-            && now.starts_with("inbox://")
+            && now.contains("inbox://")
             && let Ok(code) = parse_handoff_code(now)
         {
             return code;
@@ -728,22 +731,23 @@ async fn watch_clipboard_for_code(before: String) -> String {
 /// The hand-off code from what was pasted: the `inbox://callback?code=…` link,
 /// any address with `code=`, or the bare 43-character code.
 pub fn parse_handoff_code(input: &str) -> Result<String> {
-    let input = input.trim();
-    let code = match input.split_once("code=") {
-        Some((_, rest)) => rest.split(['&', '#']).next().unwrap_or(""),
-        None => input,
-    };
-    if code.len() == 43
-        && code
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        Ok(code.to_owned())
-    } else {
-        Err(Error::Config(
-            "that is not the sign-in link; copy the \"open it manually\" link from the page".into(),
-        ))
+    let is_code_char = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
+    // After "code=", however the text around it looks: a clean link, or the
+    // browser's "can't open the page "inbox://auth?code=…" because …" error.
+    if let Some((_, rest)) = input.split_once("code=") {
+        let code: String = rest.chars().take_while(|c| is_code_char(*c)).collect();
+        if code.len() == 43 {
+            return Ok(code);
+        }
     }
+    // The bare code.
+    let bare = input.trim().trim_matches(|c: char| !is_code_char(c));
+    if bare.len() == 43 && bare.chars().all(is_code_char) {
+        return Ok(bare.to_owned());
+    }
+    Err(Error::Config(
+        "that is not the sign-in link; copy the \"open it manually\" link, or the inbox://… address the browser shows".into(),
+    ))
 }
 
 /// A valid access token for the profile, refreshing when it is about to
@@ -883,6 +887,16 @@ mod tests {
         assert_eq!(parse_handoff_code(&format!("  {code}\n")).unwrap(), code);
         assert!(parse_handoff_code("inbox://callback?code=short").is_err());
         assert!(parse_handoff_code("https://example.com/").is_err());
+        // Browser error pages: Safari, Chrome and Firefox wordings with the link inside.
+        for text in [
+            format!(
+                "Safari can’t open the page “inbox://auth?code={code}” because macOS doesn’t recognise Internet addresses starting with “inbox:”."
+            ),
+            format!("The address wasn’t understood\ninbox://auth?code={code}&x=1"),
+            format!("“{code}”"),
+        ] {
+            assert_eq!(parse_handoff_code(&text).unwrap(), code, "{text}");
+        }
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Sign-in on a computer without the Inbox desktop app: when the browser
+  shows "can't open the page inbox://…" instead of the "open it manually"
+  link, copying that error text now works too.
 - Bulk actions in Desk: mark conversations with `x`, then `c`/`s`/`O`/`A`
   closes, snoozes, reopens or assigns them all in one request; the status bar
   says how many succeeded and why any failed. `desk set ID ID … --status …`

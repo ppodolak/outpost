@@ -139,6 +139,10 @@ Signed in to `prod` as you@yourcompany.com.
 
 **Good to know**
 
+- On a computer without the Inbox desktop app, some browsers (Safari) replace
+  the page with an error such as *"can't open the page inbox://auth?code=…"*.
+  The link is in that message: select and copy the error text (or the
+  `inbox://…` address), and outpost takes the code from it.
 - If the Inbox desktop app is installed, your browser may hand the link to it,
   which uses up the code. Sign in through Safari, which asks first, and click
   **Don't Allow**: `BROWSER="open -a Safari" outpost login`.

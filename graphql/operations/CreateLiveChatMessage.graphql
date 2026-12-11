@@ -1,0 +1,7 @@
+mutation CreateLiveChatMessage($conversationId: String!, $type: MessageType!, $status: MessageStatus!, $content: String, $attachments: [Upload!]) {
+  createLiveChatMessage(conversationId: $conversationId, type: $type, status: $status, content: $content, attachments: $attachments) {
+    __typename
+    ... on CreateLiveChatMessage { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}
