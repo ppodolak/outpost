@@ -442,6 +442,14 @@ pub enum Event {
     ActivityAdded(Activity),
     /// The organisation's own emoji names changed.
     CustomEmojiUpdated(Vec<String>),
+    /// A call started, changed or ended in a conversation.
+    CallChanged {
+        channel_id: Id,
+        active: bool,
+        video: bool,
+        /// Who is in it.
+        participants: Vec<Id>,
+    },
     /// A line for the status bar, e.g. how a bulk action went.
     Notice(String),
     /// The Analytics reports for the range asked for.

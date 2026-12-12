@@ -574,13 +574,20 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
             } else {
                 Span::raw("")
             };
-            let name_w = w.saturating_sub(2 + prefix.width() + count.width());
+            // A call going on here: 📹 before the counts.
+            let call = if app.calls.contains_key(&c.id) {
+                Span::styled(" 📹", fg(Color::Green))
+            } else {
+                Span::raw("")
+            };
+            let name_w = w.saturating_sub(2 + prefix.width() + count.width() + call.width());
             let name_style = if c.unread > 0 { bold() } else { Style::new() };
             let mut line = Line::from(vec![
                 Span::raw(" "),
                 Span::styled(prefix, prefix_style),
                 Span::raw(" "),
                 Span::styled(pad(&c.name, name_w), name_style),
+                call,
                 count,
             ]);
             if i == app.channel {
@@ -1004,7 +1011,14 @@ fn draw_channel(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
         ChannelKind::Direct => format!(" @{} ", c.name),
     };
     let focused = app.focus == Focus::Messages;
-    let block = panel(Line::from(Span::styled(title, bold())), focused);
+    let mut title = vec![Span::styled(title, bold())];
+    if let Some(people) = app.calls.get(&c.id) {
+        title.push(Span::styled(
+            format!("📹 call in progress · {} in it · g v joins ", people.len()),
+            fg(Color::Green),
+        ));
+    }
+    let block = panel(Line::from(title), focused);
     let inner = block.inner(area);
     f.render_widget(block, area);
 

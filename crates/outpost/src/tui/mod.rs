@@ -140,6 +140,7 @@ pub async fn run_live(resolved: Resolved) -> Result<()> {
         .with_layout(config.sidebar.clone(), config.searches.clone());
     app.profiles = config.profiles.keys().cloned().collect();
     app.profile = resolved.name.clone();
+    app.web_url = resolved.profile.web_url();
     app.keymap = keymap::Keymap::with_overrides(&keys).map_err(outpost_core::Error::Config)?;
     app.notify = notify_settings(&config.notifications)?;
     theme::init(config.ui.theme.as_deref()).map_err(outpost_core::Error::Config)?;

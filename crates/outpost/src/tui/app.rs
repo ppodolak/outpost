@@ -254,6 +254,10 @@ pub struct App {
     pub analytics_days: u32,
     /// `g x` with several links: the palette lists just these.
     pub link_choices: Option<Vec<(String, String)>>,
+    /// Calls going on now: conversation → who is in it.
+    pub calls: std::collections::HashMap<Id, Vec<Id>>,
+    /// Inbox's web app, where calls happen (`g v`).
+    pub web_url: String,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -338,6 +342,8 @@ impl App {
             analytics: None,
             analytics_days: 7,
             link_choices: None,
+            calls: std::collections::HashMap::new(),
+            web_url: "https://inbox.elasticemail.com".into(),
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -1745,6 +1751,7 @@ impl App {
                 self.mode = Mode::Command;
             }
             Action::OpenLinks => return self.open_links(),
+            Action::JoinCall => return self.join_call(),
             Action::OpenUrl(url) => self.media_requests.push(MediaRequest::OpenUrl(url)),
             Action::Palette => {
                 self.link_choices = None;
@@ -2603,6 +2610,12 @@ impl App {
                 }
             }
             Event::Notice(text) => self.flash = Some((text, Instant::now())),
+            Event::CallChanged {
+                channel_id,
+                active,
+                video,
+                participants,
+            } => self.call_changed(channel_id, active, video, participants),
             Event::ActivityAdded(a) => {
                 if a.kind == ActivityKind::Reminder {
                     let place = match &a.target {
@@ -2624,6 +2637,65 @@ impl App {
                 self.data.activity.insert(0, a)
             }
         }
+    }
+
+    /// A call started, changed or ended. A new call you're not in notifies,
+    /// unless the conversation is muted or notifications are paused in Inbox.
+    fn call_changed(&mut self, channel_id: Id, active: bool, video: bool, participants: Vec<Id>) {
+        if !active || participants.is_empty() {
+            self.calls.remove(&channel_id);
+            return;
+        }
+        let new = !self.calls.contains_key(&channel_id);
+        let me_in = participants.contains(&self.data.me);
+        let caller = participants.first().cloned();
+        self.calls.insert(channel_id.clone(), participants);
+        let Some(c) = self.data.channels.iter().find(|c| c.id == channel_id) else {
+            return;
+        };
+        if !new || me_in || c.muted || self.data.notify.paused {
+            return;
+        }
+        let place = match c.kind {
+            ChannelKind::Channel => format!("#{}", c.name),
+            ChannelKind::Direct => String::new(),
+        };
+        let who = caller
+            .as_deref()
+            .map(|u| self.user_name(u).to_owned())
+            .unwrap_or_default();
+        let kind = if video {
+            "📹 video call"
+        } else {
+            "📞 call"
+        };
+        let title = format!("{kind} · {who}");
+        self.notify_about(
+            &format!("call-{channel_id}"),
+            title,
+            &place,
+            "g v in outpost joins it in the browser",
+            caller.as_deref(),
+        );
+    }
+
+    /// `g v`: the conversation in Inbox's web app, where its call starts or joins.
+    fn join_call(&mut self) -> Vec<Command> {
+        let Some(c) = self.data.channels.get(self.channel) else {
+            return vec![];
+        };
+        let url = format!(
+            "{}/dashboard/teamchat/{}",
+            self.web_url.trim_end_matches('/'),
+            c.id
+        );
+        let hint = if self.calls.contains_key(&c.id) {
+            "click Join there"
+        } else {
+            "start the call there"
+        };
+        self.media_requests.push(MediaRequest::OpenUrl(url));
+        self.say(format!("opening the conversation in Inbox: {hint}"))
     }
 
     /// Queues a desktop notification unless notifications are off, do not
@@ -2924,7 +2996,7 @@ mod tests {
     fn which_key_prefix_then_action() {
         let mut a = app();
         typed(&mut a, "g");
-        assert_eq!(a.which_key().len(), 9);
+        assert_eq!(a.which_key().len(), 10);
         typed(&mut a, "d");
         assert!(a.pending.is_empty());
         assert_eq!(a.tab, Tab::Desk);
@@ -3012,6 +3084,49 @@ mod tests {
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
             "{cmds:?}"
         );
+    }
+
+    #[test]
+    fn calls_show_notify_once_and_g_v_opens_the_web_app() {
+        let mut a = app();
+        typed(&mut a, "2");
+        let c = a.data.channels[a.channel].clone();
+        let other = a
+            .data
+            .users
+            .keys()
+            .find(|u| **u != a.data.me)
+            .unwrap()
+            .clone();
+        a.notify.enabled = true;
+        a.on_event(Event::CallChanged {
+            channel_id: c.id.clone(),
+            active: true,
+            video: true,
+            participants: vec![other.clone()],
+        });
+        assert_eq!(a.calls.get(&c.id).map(Vec::len), Some(1));
+        assert_eq!(a.notices.len(), 1, "a new call notifies");
+        assert!(a.notices[0].title.starts_with("📹 video call"));
+        a.on_event(Event::CallChanged {
+            channel_id: c.id.clone(),
+            active: true,
+            video: true,
+            participants: vec![other.clone(), a.data.me.clone()],
+        });
+        assert_eq!(a.notices.len(), 1, "someone joining does not notify again");
+        a.web_url = "https://inbox.example".into();
+        typed(&mut a, "gv");
+        assert!(
+            matches!(&a.media_requests[..], [MediaRequest::OpenUrl(u)] if *u == format!("https://inbox.example/dashboard/teamchat/{}", c.id))
+        );
+        a.on_event(Event::CallChanged {
+            channel_id: c.id.clone(),
+            active: false,
+            video: true,
+            participants: vec![],
+        });
+        assert!(a.calls.is_empty());
     }
 
     #[test]

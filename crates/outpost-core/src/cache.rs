@@ -292,6 +292,7 @@ impl Cache {
             Event::Typing { .. }
             | Event::SearchResults { .. }
             | Event::CustomEmojiUpdated(_)
+            | Event::CallChanged { .. }
             | Event::Notice(_)
             | Event::AnalyticsLoaded(_) => Ok(()),
             Event::MessageDeleted { message_id, .. } => {

@@ -156,6 +156,18 @@ pub enum LoginMethod {
 }
 
 impl Profile {
+    /// The Inbox web app: the API's address without its `api.` (production:
+    /// `https://inbox.elasticemail.com`).
+    pub fn web_url(&self) -> String {
+        let base = self.api_url.trim_end_matches('/');
+        match base.split_once("://") {
+            Some((scheme, host)) => {
+                format!("{scheme}://{}", host.strip_prefix("api.").unwrap_or(host))
+            }
+            None => base.to_owned(),
+        }
+    }
+
     /// A profile with everything else at its default (used by tests and tools).
     pub fn new(api_url: &str, auth_issuer: &str, client_id: &str, login: LoginMethod) -> Self {
         Self {
@@ -258,6 +270,21 @@ impl Config {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn web_url_drops_the_api_prefix() {
+        let p = |u: &str| Profile::new(u, "https://a/", "c", LoginMethod::Handoff).web_url();
+        assert_eq!(
+            p("https://api.inbox.elasticemail.com"),
+            "https://inbox.elasticemail.com"
+        );
+        assert_eq!(
+            p("https://api.inbox.example.com/"),
+            "https://inbox.example.com"
+        );
+        assert_eq!(p("http://localhost:4000"), "http://localhost:4000");
+    }
+
     use super::*;
 
     const SAMPLE: &str = r#"

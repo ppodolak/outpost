@@ -778,6 +778,21 @@ pub fn decode(
             .collect(),
         "ChannelCreated" | "ChannelDeleted" => vec![Decoded::RefreshChannels],
         "CustomEmojisUpdated" => vec![Decoded::RefreshEmoji],
+        "MeetingStateChanged" => {
+            let p = arg(0);
+            vec![Decoded::Event(Event::CallChanged {
+                channel_id: s(&p["conversationId"]),
+                active: p["status"] == "active",
+                video: p["mode"] != "Audio",
+                participants: p["participants"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|x| x["leftAt"].is_null())
+                    .map(|x| s(&x["userId"]))
+                    .collect(),
+            })]
+        }
         "MessagePinUpdated" => {
             let p = arg(0);
             vec![Decoded::Pinned {
@@ -2567,6 +2582,20 @@ mod tests {
         );
         assert_eq!(snap.len(), 2);
         assert!(decode("SomethingNew", &[], "me", none).is_empty());
+        // Calls: who is in it now (people who left are not), video or audio.
+        let call = decode(
+            "MeetingStateChanged",
+            &[
+                json!({"conversationId": "c1", "meetingMessageId": "mm1", "mode": "Video", "status": "active",
+                     "participants": [{"userId": "u1"}, {"userId": "u2", "leftAt": 1765400000000_i64}], "startedAt": 1}),
+            ],
+            "me",
+            none,
+        );
+        assert!(
+            matches!(&call[..], [Decoded::Event(Event::CallChanged { channel_id, active: true, video: true, participants })]
+            if channel_id == "c1" && participants == &vec!["u1".to_owned()])
+        );
         let pin = decode(
             "MessagePinUpdated",
             &[json!({"conversationId": "c1", "messageId": "m1", "isPinned": true})],

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Calls, joined in the browser. When someone starts a call in a conversation,
+  outpost shows 📹 next to it and "call in progress" in its title, and sends a
+  desktop notification (unless the conversation is muted or notifications are
+  paused in Inbox). `g v` opens the conversation in Inbox's web app to join the
+  call, or to start one. Video and audio stay in the browser.
+
 ## 0.6.5 — 2026-12-12
 
 - Avatars are round, in Chat and in notifications.
