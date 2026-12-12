@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Desk: each message in a ticket says what it is. The customer's messages
+  (cyan bar, "customer"), the team's replies (green bar, "reply") and internal
+  notes (yellow heavy bar, "internal note", italic) no longer look alike.
+
 ## 0.6.1 — 2026-12-12
 
 - Webhook messages read cleanly: their layout tables no longer draw

@@ -1191,24 +1191,40 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect) {
             continue;
         }
         lines.push(Line::raw(""));
-        let (who, style) = if m.note {
-            (format!("{} · internal note", m.from), fg(Color::Yellow))
-        } else {
-            (m.from.clone(), author_style(&m.from))
-        };
+        // Three kinds, each with its own bar and label: the customer's
+        // message, the team's reply, and an internal note.
+        let (bar, kind, colour) = message_kind(m);
         lines.push(Line::from(vec![
-            Span::styled(who, style.add_modifier(Modifier::BOLD)),
+            Span::styled(bar, fg(colour)),
+            Span::styled(
+                m.from.clone(),
+                author_style(&m.from).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!(" · {kind}"), fg(colour)),
             Span::styled(format!(" · {}", clock(m.at)), dim()),
         ]));
         for mut line in markdown::render_email(&m.body, w.saturating_sub(2)) {
-            line.spans.insert(
-                0,
-                Span::styled(if m.note { "┃ " } else { "  " }, fg(Color::Yellow)),
-            );
+            line.spans.insert(0, Span::styled(bar, fg(colour)));
+            if m.note {
+                for span in &mut line.spans[1..] {
+                    span.style = span.style.add_modifier(Modifier::ITALIC);
+                }
+            }
             lines.push(line);
         }
     }
     f.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The bar, label and colour of a ticket message: note, reply or customer.
+fn message_kind(m: &outpost_core::model::TicketMessage) -> (&'static str, &'static str, Color) {
+    if m.note {
+        ("┃ ", "internal note", Color::Yellow)
+    } else if m.outgoing {
+        ("│ ", "reply", Color::Green)
+    } else {
+        ("│ ", "customer", Color::Cyan)
+    }
 }
 
 // ---- Overlays -------------------------------------------------------------
@@ -1617,6 +1633,29 @@ fn draw_which_key(f: &mut Frame, app: &App, body: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ticket_messages_note_reply_customer_differ() {
+        use outpost_core::model::TicketMessage;
+        let note = TicketMessage {
+            note: true,
+            ..Default::default()
+        };
+        let reply = TicketMessage {
+            outgoing: true,
+            ..Default::default()
+        };
+        let customer = TicketMessage::default();
+        let kinds: Vec<_> = [&note, &reply, &customer]
+            .map(message_kind)
+            .into_iter()
+            .collect();
+        assert_eq!(
+            kinds.iter().map(|k| k.1).collect::<Vec<_>>(),
+            ["internal note", "reply", "customer"]
+        );
+        assert!(kinds[0].2 != kinds[1].2 && kinds[1].2 != kinds[2].2 && kinds[0].0 != kinds[1].0);
+    }
 
     #[test]
     fn wrap_respects_width_and_wide_chars() {
