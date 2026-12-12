@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.2 — 2026-12-12
 
 - Desk: each message in a ticket says what it is. The customer's messages
   (cyan bar, "customer"), the team's replies (green bar, "reply") and internal
