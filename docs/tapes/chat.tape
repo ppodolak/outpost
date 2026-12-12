@@ -28,6 +28,8 @@ Type "k" Sleep 500ms
 Enter Sleep 1.5s
 Type "k" Sleep 400ms
 Type "k" Sleep 400ms
+Type "k" Sleep 400ms
+Type "k" Sleep 400ms
 Type "k" Sleep 900ms
 Enter Sleep 2s
 Escape Sleep 800ms
