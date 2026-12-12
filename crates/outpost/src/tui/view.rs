@@ -71,6 +71,49 @@ fn author_style(id: &str) -> Style {
     fg(AUTHOR_COLORS[h as usize % AUTHOR_COLORS.len()]).add_modifier(Modifier::BOLD)
 }
 
+/// "Anna Kowalska" → "AK"; one name → its first two letters.
+fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let s: String = match words.as_slice() {
+        [] => "?".into(),
+        [one] => one.chars().take(2).collect(),
+        [first, .., last] => first.chars().take(1).chain(last.chars().take(1)).collect(),
+    };
+    let s = s.to_uppercase();
+    if s.chars().count() < 2 {
+        format!("{s} ")
+    } else {
+        s
+    }
+}
+
+/// The two-cell avatar before a name: coloured initials, with the profile
+/// picture drawn over them where the terminal shows images.
+fn avatar_span(app: &App, user: &str) -> Span<'static> {
+    let colour = author_style(user).fg.unwrap_or(Color::Gray);
+    let name = app.user_name(user);
+    Span::styled(
+        initials(if name.is_empty() { user } else { name }),
+        Style::new()
+            .bg(colour)
+            .fg(Color::Black)
+            .add_modifier(Modifier::BOLD),
+    )
+}
+
+/// The picture behind a user's avatar, as an attachment the media cache can load.
+fn avatar_attachment(app: &App, user: &str) -> Option<Attachment> {
+    let url = app.data.users.get(user)?.avatar.clone()?;
+    let file = url.rsplit('/').next().unwrap_or_default().to_owned();
+    Some(Attachment {
+        id: format!("avatar-{user}-{file}"),
+        name: "avatar".into(),
+        size: 0,
+        mime: "image/webp".into(),
+        url: Some(url),
+    })
+}
+
 fn panel(title: Line<'static>, focused: bool) -> Block<'static> {
     let border = if focused { fg(ACCENT) } else { dim() };
     Block::new()
@@ -198,7 +241,7 @@ pub fn draw(f: &mut Frame, app: &App, media: &mut Media) {
     match app.tab {
         Tab::Activity => draw_activity(f, app, body),
         Tab::Chat => draw_chat(f, app, body, media),
-        Tab::Desk => draw_desk(f, app, body),
+        Tab::Desk => draw_desk(f, app, body, media),
         Tab::Analytics => super::analytics::draw(f, app, body),
     }
     draw_status(f, app, status);
@@ -623,7 +666,12 @@ fn message_lines(
         // Selection marker and scroll range start here, after separators.
         let first = lines.len();
         if !grouped {
+            if images && let Some(a) = avatar_attachment(app, &m.author_id) {
+                slots.push((lines.len(), a));
+            }
             lines.push(Line::from(vec![
+                avatar_span(app, &m.author_id),
+                Span::raw(" "),
                 Span::styled(
                     app.user_name(&m.author_id).to_owned(),
                     author_style(&m.author_id),
@@ -643,13 +691,7 @@ fn message_lines(
             Some(html) => markdown::render_rich_html(html, body_w),
             None => markdown::render(&m.text, body_w, &me_tag),
         };
-        let mut links = match &m.rich_html {
-            Some(html) => markdown::html_links(html),
-            None => markdown::markdown_links(&m.text),
-        };
-        if let Some(l) = &m.link {
-            links.push((l.title.clone().unwrap_or_default(), l.url.clone()));
-        }
+        let links = markdown::message_links(m);
         let mut files = Vec::new();
         for mut line in body {
             line.spans.insert(0, Span::raw("  "));
@@ -739,17 +781,8 @@ fn message_lines(
             l.spans.insert(0, marker.clone());
         }
         // Links (underlined text) and file lines answer clicks.
-        for (n, l) in lines.iter().enumerate().skip(first) {
-            let mut x = 0u16;
-            for span in &l.spans {
-                let w = span.content.width() as u16;
-                if span.style.add_modifier.contains(Modifier::UNDERLINED)
-                    && let Some(url) = markdown::link_for(&span.content, &links)
-                {
-                    targets.push((n, x, w, super::media::Click::Url(url)));
-                }
-                x += w;
-            }
+        for (n, x, w, url) in markdown::link_targets(&lines, first, &links) {
+            targets.push((n, x, w, super::media::Click::Url(url)));
         }
         for (n, a) in files {
             targets.push((n, 0, u16::MAX, super::media::Click::File(a)));
@@ -871,6 +904,21 @@ fn render_bottom_anchored(
         let Some(y) = (line + pad).checked_sub(offset) else {
             continue;
         };
+        // An avatar: two cells over the initials after the selection marker.
+        if a.id.starts_with("avatar-") {
+            if y < height && area.width > 3 {
+                let rect = Rect {
+                    x: area.x + 1,
+                    y: area.y + y as u16,
+                    width: 2,
+                    height: 1,
+                };
+                if let Some(state) = media.thumb(a) {
+                    f.render_stateful_widget(StatefulImage::default(), rect, state);
+                }
+            }
+            continue;
+        }
         if y + THUMB_ROWS as usize > height {
             continue;
         }
@@ -1098,7 +1146,7 @@ fn draw_thread(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
 
 // ---- Desk -----------------------------------------------------------------
 
-fn draw_desk(f: &mut Frame, app: &App, area: Rect) {
+fn draw_desk(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     let tickets = app.visible_tickets();
     let list_h = (tickets.len() as u16 + 3).min(area.height / 2).max(5);
     let [list_area, detail_area] =
@@ -1275,6 +1323,18 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect) {
                 }
             }
             lines.push(line);
+        }
+    }
+    // Written-out addresses in the thread answer clicks.
+    for (n, x, w, url) in markdown::link_targets(&lines, 0, &[]) {
+        if n < inner.height as usize && x < inner.width {
+            let rect = Rect {
+                x: inner.x + x,
+                y: inner.y + n as u16,
+                width: w.min(inner.width - x),
+                height: 1,
+            };
+            media.clickable.push((rect, super::media::Click::Url(url)));
         }
     }
     f.render_widget(Paragraph::new(lines), inner);
@@ -1697,6 +1757,15 @@ fn draw_which_key(f: &mut Frame, app: &App, body: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initials_for_avatars() {
+        assert_eq!(initials("Anna Kowalska"), "AK");
+        assert_eq!(initials("Jan Maria Rokita"), "JR");
+        assert_eq!(initials("kasia"), "KA");
+        assert_eq!(initials("Ł"), "Ł ");
+        assert_eq!(initials(""), "? ");
+    }
 
     #[test]
     fn ticket_messages_note_reply_customer_differ() {

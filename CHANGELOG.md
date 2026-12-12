@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `g x` opens a link in the selected message (or ticket): straight away when
+  there is one, from a short list when there are several. Works without a
+  mouse and over SSH.
+- Links in Desk tickets are clickable too, and written-out web addresses in
+  any message are underlined and clickable.
+- Avatars next to names in Chat: the person's profile picture in terminals
+  that show images, coloured initials elsewhere.
+
 ## 0.6.3 — 2026-12-12
 
 - Links in messages are clickable: click underlined text (a webhook's "Open

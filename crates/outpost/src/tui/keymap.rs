@@ -15,6 +15,9 @@ pub enum Tab {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
+    /// `g x`: the links in the selected message (or ticket), to open one.
+    OpenLinks,
+    OpenUrl(String),
     Up,
     Down,
     Top,
@@ -116,6 +119,11 @@ static ACTIONS: &[(&str, Action, &str)] = &[
     ("tab-chat", Action::GoTab(Tab::Chat), "Chat tab"),
     ("tab-desk", Action::GoTab(Tab::Desk), "Desk tab"),
     (
+        "open-links",
+        Action::OpenLinks,
+        "open a link in the message",
+    ),
+    (
         "tab-analytics",
         Action::GoTab(Tab::Analytics),
         "Analytics tab",
@@ -198,6 +206,7 @@ static DEFAULTS: &[(&str, &str)] = &[
     ("g c", "tab-chat"),
     ("g d", "tab-desk"),
     ("g n", "tab-analytics"),
+    ("g x", "open-links"),
     ("] u", "next-unread"),
     ("[ u", "prev-unread"),
     ("+", "react"),
@@ -349,7 +358,7 @@ mod tests {
     fn defaults_sequences_and_prefixes() {
         let k = Keymap::default();
         assert!(matches!(k.lookup("j"), Lookup::Action(Action::Down)));
-        assert!(matches!(k.lookup("g"), Lookup::Pending(v) if v.len() == 8));
+        assert!(matches!(k.lookup("g"), Lookup::Pending(v) if v.len() == 9));
         assert!(matches!(k.lookup("g g"), Lookup::Action(Action::Top)));
         assert!(matches!(k.lookup("z"), Lookup::None));
         let mut seen = std::collections::HashSet::new();

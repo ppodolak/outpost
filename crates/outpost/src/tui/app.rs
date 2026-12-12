@@ -38,6 +38,7 @@ pub enum Mode {
 /// Work the run loop does for the UI: file I/O and external programs.
 #[derive(Debug, Clone)]
 pub enum MediaRequest {
+    OpenUrl(String),
     Save(Attachment),
     OpenExternal(Attachment),
     Preview(Attachment),
@@ -251,6 +252,8 @@ pub struct App {
     /// The Analytics tab: the last reports loaded, and the range shown.
     pub analytics: Option<outpost_core::model::Analytics>,
     pub analytics_days: u32,
+    /// `g x` with several links: the palette lists just these.
+    pub link_choices: Option<Vec<(String, String)>>,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -334,6 +337,7 @@ impl App {
             marked: Vec::new(),
             analytics: None,
             analytics_days: 7,
+            link_choices: None,
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -592,6 +596,37 @@ impl App {
     }
 
     pub fn palette_items(&self) -> Vec<PaletteItem> {
+        let items = match &self.link_choices {
+            Some(links) => links
+                .iter()
+                .map(|(label, url)| PaletteItem {
+                    label: if label.is_empty() {
+                        url.clone()
+                    } else {
+                        label.clone()
+                    },
+                    hint: if label.is_empty() {
+                        "link".into()
+                    } else {
+                        url.clone()
+                    },
+                    action: Action::OpenUrl(url.clone()),
+                })
+                .collect(),
+            None => self.all_palette_items(),
+        };
+        if self.palette_query.is_empty() {
+            return items;
+        }
+        let mut scored: Vec<(i64, PaletteItem)> = items
+            .into_iter()
+            .filter_map(|it| fuzzy_score(&self.palette_query, &it.label).map(|s| (s, it)))
+            .collect();
+        scored.sort_by_key(|(s, _)| -s);
+        scored.into_iter().map(|(_, it)| it).collect()
+    }
+
+    fn all_palette_items(&self) -> Vec<PaletteItem> {
         let mut items: Vec<PaletteItem> = Vec::new();
         for (i, c) in self.data.channels.iter().enumerate() {
             let (label, hint) = match c.kind {
@@ -698,15 +733,43 @@ impl App {
                 });
             }
         }
-        if self.palette_query.is_empty() {
-            return items;
+        items
+    }
+
+    /// `g x`: one link opens at once; several open the palette with just them.
+    fn open_links(&mut self) -> Vec<Command> {
+        let links = match self.tab {
+            Tab::Chat => self
+                .selected_message()
+                .map(super::markdown::message_links)
+                .unwrap_or_default(),
+            Tab::Desk => self
+                .visible_tickets()
+                .get(self.ticket_sel)
+                .map(|t| {
+                    super::markdown::dedupe_links(
+                        t.messages
+                            .iter()
+                            .flat_map(|m| super::markdown::bare_urls(&m.body))
+                            .collect(),
+                    )
+                })
+                .unwrap_or_default(),
+            _ => vec![],
+        };
+        match links.len() {
+            0 => return self.say("no links here".to_owned()),
+            1 => self
+                .media_requests
+                .push(MediaRequest::OpenUrl(links[0].1.clone())),
+            _ => {
+                self.link_choices = Some(links);
+                self.palette_query.clear();
+                self.palette_sel = 0;
+                self.mode = Mode::Palette;
+            }
         }
-        let mut scored: Vec<(i64, PaletteItem)> = items
-            .into_iter()
-            .filter_map(|it| fuzzy_score(&self.palette_query, &it.label).map(|s| (s, it)))
-            .collect();
-        scored.sort_by_key(|(s, _)| -s);
-        scored.into_iter().map(|(_, it)| it).collect()
+        vec![]
     }
 
     // ---- input ------------------------------------------------------------
@@ -1270,8 +1333,14 @@ impl App {
     fn on_palette_key(&mut self, key: KeyEvent) -> Vec<Command> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         match key.code {
-            KeyCode::Esc => self.mode = Mode::Normal,
-            KeyCode::Char('k') if ctrl => self.mode = Mode::Normal,
+            KeyCode::Esc => {
+                self.mode = Mode::Normal;
+                self.link_choices = None;
+            }
+            KeyCode::Char('k') if ctrl => {
+                self.mode = Mode::Normal;
+                self.link_choices = None;
+            }
             KeyCode::Up => self.palette_sel = self.palette_sel.saturating_sub(1),
             KeyCode::Char('p') if ctrl => self.palette_sel = self.palette_sel.saturating_sub(1),
             KeyCode::Down | KeyCode::Tab => self.palette_sel += 1,
@@ -1283,6 +1352,7 @@ impl App {
             KeyCode::Enter => {
                 self.mode = Mode::Normal;
                 let item = self.palette_items().into_iter().nth(self.palette_sel);
+                self.link_choices = None;
                 return item.map(|i| self.apply(i.action)).unwrap_or_default();
             }
             KeyCode::Char(c) if !ctrl => {
@@ -1674,7 +1744,10 @@ impl App {
                 self.cmdline.clear();
                 self.mode = Mode::Command;
             }
+            Action::OpenLinks => return self.open_links(),
+            Action::OpenUrl(url) => self.media_requests.push(MediaRequest::OpenUrl(url)),
             Action::Palette => {
+                self.link_choices = None;
                 self.palette_query.clear();
                 self.palette_sel = 0;
                 self.mode = Mode::Palette;
@@ -2851,7 +2924,7 @@ mod tests {
     fn which_key_prefix_then_action() {
         let mut a = app();
         typed(&mut a, "g");
-        assert_eq!(a.which_key().len(), 8);
+        assert_eq!(a.which_key().len(), 9);
         typed(&mut a, "d");
         assert!(a.pending.is_empty());
         assert_eq!(a.tab, Tab::Desk);
@@ -2939,6 +3012,38 @@ mod tests {
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
             "{cmds:?}"
         );
+    }
+
+    #[test]
+    fn g_x_opens_the_links_of_the_selected_message() {
+        let mut a = app();
+        typed(&mut a, "2");
+        let id = a.data.channels[a.channel].id.clone();
+        let list = a.data.messages.get_mut(&id).unwrap();
+        let last = list.iter().rposition(|m| m.thread_root.is_none()).unwrap();
+        list[last].text = "deploy notes: https://ci.example/run/7".into();
+        list[last].rich_html = None;
+        list[last].link = None;
+        typed(&mut a, "G");
+        typed(&mut a, "gx");
+        assert!(
+            matches!(&a.media_requests[..], [MediaRequest::OpenUrl(u)] if u == "https://ci.example/run/7"),
+            "{:?}",
+            a.media_requests
+        );
+        a.media_requests.clear();
+        let list = a.data.messages.get_mut(&id).unwrap();
+        list[last].text = "[Runbook](https://wiki.example/rb) and https://ci.example/run/7".into();
+        typed(&mut a, "gx");
+        assert_eq!(a.mode, Mode::Palette);
+        let items = a.palette_items();
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].label, "Runbook");
+        a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(
+            matches!(&a.media_requests[..], [MediaRequest::OpenUrl(u)] if u == "https://wiki.example/rb")
+        );
+        assert!(a.link_choices.is_none(), "the palette is back to normal");
     }
 
     #[test]

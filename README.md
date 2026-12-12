@@ -176,6 +176,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 |---|---|
 | `1` `2` `3` `4` | Activity, Chat, Desk, Analytics (`r` there: 7 / 30 / 90 days) |
 | click | an image, a file or a link in a message opens it |
+| `g x` | open a link in the selected message or ticket |
 | `j` `k` · `h` `l` · `tab` | move, switch panes |
 | `enter` | open a channel or thread, jump from Activity |
 | `]u` | next unread conversation |

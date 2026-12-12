@@ -221,11 +221,7 @@ async fn run(
                             match media.click_at(m.column, m.row) {
                                 Some(media::Click::File(a)) => app.open_image(a),
                                 Some(media::Click::Url(u)) => {
-                                    let msg = match media::open_url(&u) {
-                                        Ok(()) => format!("opened {u}"),
-                                        Err(e) => e.to_string(),
-                                    };
-                                    app.flash = Some((msg, std::time::Instant::now()));
+                                    app.media_requests.push(MediaRequest::OpenUrl(u));
                                 }
                                 None => {}
                             }
@@ -328,6 +324,14 @@ async fn run(
         }
         for req in std::mem::take(&mut app.media_requests) {
             let a = match &req {
+                MediaRequest::OpenUrl(u) => {
+                    let msg = match media::open_url(u) {
+                        Ok(()) => format!("opened {u}"),
+                        Err(e) => e.to_string(),
+                    };
+                    app.flash = Some((msg, std::time::Instant::now()));
+                    continue;
+                }
                 MediaRequest::Save(a)
                 | MediaRequest::OpenExternal(a)
                 | MediaRequest::Preview(a) => a.clone(),
@@ -443,6 +447,7 @@ fn next_wake(app: &App, media: &Media) -> Duration {
 fn handle_media(app: &mut App, media: &Media, req: MediaRequest) {
     let say = |app: &mut App, msg: String| app.flash = Some((msg, std::time::Instant::now()));
     match req {
+        MediaRequest::OpenUrl(_) => {}
         MediaRequest::Save(a) => match media.save(&a) {
             Ok(path) => say(app, format!("saved {}", path.display())),
             Err(e) => say(app, format!("could not save {}: {e}", a.name)),

@@ -196,6 +196,10 @@ impl Wrapper {
                         .add_modifier(Modifier::BOLD | Modifier::REVERSED)
                 } else if word.starts_with('@') && word.len() > 1 {
                     style.patch(fg(Color::Cyan))
+                } else if word.starts_with("https://") || word.starts_with("http://") {
+                    style
+                        .patch(fg(Color::Blue))
+                        .add_modifier(Modifier::UNDERLINED)
                 } else {
                     style
                 };
@@ -657,6 +661,70 @@ pub fn markdown_links(text: &str) -> Vec<(String, String)> {
             }
             Event::End(TagEnd::Link) => out.extend(cur.take()),
             _ => {}
+        }
+    }
+    out
+}
+
+/// Web addresses written out in plain text.
+pub fn bare_urls(text: &str) -> Vec<(String, String)> {
+    text.split_whitespace()
+        .map(|w| {
+            w.trim_start_matches(['<', '('])
+                .trim_end_matches(['>', ')', ',', '.', ';'])
+        })
+        .filter(|w| w.starts_with("https://") || w.starts_with("http://"))
+        .map(|w| (String::new(), w.to_owned()))
+        .collect()
+}
+
+/// Every link in a chat message: its template's or Markdown's links, written-out
+/// addresses and the link preview; each address once.
+pub fn message_links(m: &outpost_core::model::Message) -> Vec<(String, String)> {
+    let mut links = match &m.rich_html {
+        Some(html) => html_links(html),
+        None => {
+            let mut l = markdown_links(&m.text);
+            l.extend(bare_urls(&m.text));
+            l
+        }
+    };
+    if let Some(p) = &m.link {
+        links.push((p.title.clone().unwrap_or_default(), p.url.clone()));
+    }
+    dedupe_links(links)
+}
+
+/// One entry per address, keeping the first label that is not empty.
+pub fn dedupe_links(links: Vec<(String, String)>) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (label, url) in links {
+        match out.iter_mut().find(|(_, u)| *u == url) {
+            Some(e) if e.0.is_empty() => e.0 = label,
+            Some(_) => {}
+            None => out.push((label, url)),
+        }
+    }
+    out
+}
+
+/// Click targets for the underlined runs of `lines[from..]`: (line, column, width, address).
+pub fn link_targets(
+    lines: &[Line<'_>],
+    from: usize,
+    links: &[(String, String)],
+) -> Vec<(usize, u16, u16, String)> {
+    let mut out = Vec::new();
+    for (n, l) in lines.iter().enumerate().skip(from) {
+        let mut x = 0u16;
+        for span in &l.spans {
+            let w = span.content.width() as u16;
+            if span.style.add_modifier.contains(Modifier::UNDERLINED)
+                && let Some(url) = link_for(&span.content, links)
+            {
+                out.push((n, x, w, url));
+            }
+            x += w;
         }
     }
     out
