@@ -591,14 +591,28 @@ pub fn render_email(body: &str, width: usize) -> Vec<Line<'static>> {
     out
 }
 
+/// A colour worth keeping on any terminal background: saturated enough to be
+/// a colour rather than a grey, with luminance inside `lo..=hi`.
+fn meaningful(c: &html2text::Colour, lo: f64, hi: f64) -> bool {
+    let [r, g, b] = [c.r, c.g, c.b].map(|v| f64::from(v) / 255.0);
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let saturation = if max == 0.0 { 0.0 } else { (max - min) / max };
+    let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    saturation >= 0.35 && (lo..=hi).contains(&luminance)
+}
+
 /// HTML with inline colours (an incoming webhook's template, e.g.
 /// `<span style="color:#e11d48">FIRING</span>`) as terminal lines: colours,
 /// bold, italics, code and links kept. `NO_COLOR` drops the colours.
 pub fn render_rich_html(html: &str, width: usize) -> Vec<Line<'static>> {
     use html2text::render::RichAnnotation as A;
     let width = width.max(10);
+    // Tables are layout in these templates: aligned text, no box-drawing borders.
     let Ok(lines) = html2text::config::rich()
         .use_doc_css()
+        .no_table_borders()
+        .allow_width_overflow()
         .lines_from_read(html.as_bytes(), width)
     else {
         return vec![Line::raw(clean(
@@ -607,6 +621,11 @@ pub fn render_rich_html(html: &str, width: usize) -> Vec<Line<'static>> {
     };
     let colours = !super::view::no_color();
     let rgb = |c: &html2text::Colour| Color::Rgb(c.r, c.g, c.b);
+    // Templates are designed for a white email page. Keep the colours that say
+    // something (a red FIRING, a green badge); drop near-black text, white and
+    // pale backgrounds, which vanish or glare on a dark terminal.
+    let keep_fg = |c: &html2text::Colour| meaningful(c, 0.12, 0.92);
+    let keep_bg = |c: &html2text::Colour| meaningful(c, 0.12, 0.70);
     let mut out: Vec<Line<'static>> = lines
         .iter()
         .map(|line| {
@@ -621,8 +640,8 @@ pub fn render_rich_html(html: &str, width: usize) -> Vec<Line<'static>> {
                                 A::Strikeout => style.add_modifier(Modifier::CROSSED_OUT),
                                 A::Code | A::Preformat(_) => style.patch(fg(Color::Magenta)),
                                 A::Link(_) => style.add_modifier(Modifier::UNDERLINED),
-                                A::Colour(c) if colours => style.fg(rgb(c)),
-                                A::BgColour(c) if colours => style.bg(rgb(c)),
+                                A::Colour(c) if colours && keep_fg(c) => style.fg(rgb(c)),
+                                A::BgColour(c) if colours && keep_bg(c) => style.bg(rgb(c)),
                                 _ => style,
                             };
                         }
@@ -636,7 +655,51 @@ pub fn render_rich_html(html: &str, width: usize) -> Vec<Line<'static>> {
     while out.last().is_some_and(|l| l.width() == 0) {
         out.pop();
     }
+    // The card's accent (its coloured left border or the gradient behind its
+    // title: green for resolved, red for firing) as a stripe down the message.
+    if colours && let Some(c) = accent_colour(html) {
+        for l in &mut out {
+            l.spans.insert(0, Span::styled("▎ ", Style::new().fg(c)));
+        }
+    }
     out
+}
+
+/// The first meaningful colour in a template's `border-left` or a
+/// `linear-gradient(…)`: what the web app shows as the card's stripe.
+fn accent_colour(html: &str) -> Option<Color> {
+    let lower = html.to_ascii_lowercase();
+    let hex_after = |from: usize| -> Option<Color> {
+        let rest = &lower[from..];
+        let end = rest.find([';', '"', '\'']).unwrap_or(rest.len());
+        let decl = &rest[..end];
+        let i = decl.find('#')?;
+        let hex: String = decl[i + 1..]
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .collect();
+        let hex = match hex.len() {
+            3 | 4 => hex.chars().take(3).flat_map(|c| [c, c]).collect::<String>(),
+            6 | 8 => hex[..6].to_owned(),
+            _ => return None,
+        };
+        let v = u32::from_str_radix(&hex, 16).ok()?;
+        let c = html2text::Colour {
+            r: (v >> 16) as u8,
+            g: (v >> 8) as u8,
+            b: v as u8,
+        };
+        meaningful(&c, 0.12, 0.85).then_some(Color::Rgb(c.r, c.g, c.b))
+    };
+    ["border-left:", "border-left-color:", "linear-gradient("]
+        .iter()
+        .flat_map(|key| {
+            lower
+                .match_indices(key)
+                .map(|(i, k)| i + k.len())
+                .collect::<Vec<_>>()
+        })
+        .find_map(hex_after)
 }
 
 #[cfg(test)]
@@ -644,7 +707,7 @@ mod tests {
 
     #[test]
     fn webhook_html_keeps_its_colours() {
-        let html = r#"<p><strong>Grafana</strong> alert: <span style="color:#e11d48">FIRING</span></p><p style="background-color:#fef3c7">CPU 97%</p>"#;
+        let html = r#"<p><strong>Grafana</strong> alert: <span style="color:#e11d48">FIRING</span></p><p style="background-color:#dc2626">CRITICAL</p>"#;
         let lines = render_rich_html(html, 60);
         let spans: Vec<_> = lines.iter().flat_map(|l| l.spans.iter()).collect();
         let firing = spans
@@ -661,11 +724,95 @@ mod tests {
             .find(|s| s.content.contains("Grafana"))
             .unwrap();
         assert!(grafana.style.add_modifier.contains(Modifier::BOLD));
-        let cpu = spans.iter().find(|s| s.content.contains("CPU")).unwrap();
+        let badge = spans
+            .iter()
+            .find(|s| s.content.contains("CRITICAL"))
+            .unwrap();
         assert_eq!(
-            cpu.style.bg,
-            Some(Color::Rgb(0xfe, 0xf3, 0xc7)),
+            badge.style.bg,
+            Some(Color::Rgb(0xdc, 0x26, 0x26)),
             "{lines:?}"
+        );
+    }
+
+    /// Renders a saved message's HTML for a look by hand:
+    /// `OUTPOST_HTML_FILE=alert.html cargo test -p outpost show_html_file -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn show_html_file() {
+        let html = std::fs::read_to_string(std::env::var("OUTPOST_HTML_FILE").unwrap()).unwrap();
+        for l in render_rich_html(&html, 80) {
+            let marks: String = l
+                .spans
+                .iter()
+                .filter(|s| s.style.fg.is_some() || s.style.bg.is_some())
+                .map(|s| format!(" [{:?}/{:?}: {}]", s.style.fg, s.style.bg, s.content.trim()))
+                .collect();
+            println!(
+                "{}{}",
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>(),
+                marks
+            );
+        }
+    }
+
+    /// Alert templates in the wild: tables for layout, colours for a white page.
+    #[test]
+    fn webhook_tables_and_page_colours_fit_a_terminal() {
+        let html = r#"<div style="background:#ffffff;max-width:560px"><div style="padding:11px 16px;background:#f8fafc"><strong style="color:#0f172a">Disk almost full</strong> <span style="color:#16a34a">OK</span></div>
+<table style="border-collapse:collapse"><tr><td style="color:#64748b">host</td><td style="color:#0f172a">db-1</td></tr><tr><td style="color:#64748b">usage</td><td style="color:#0f172a">93%</td></tr></table></div>"#;
+        let lines = render_rich_html(html, 60);
+        let text: String = lines
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|s| s.content.as_ref())
+                    .collect::<String>()
+                    + "\n"
+            })
+            .collect();
+        assert!(
+            !text.chars().any(|c| ('\u{2500}'..='\u{257f}').contains(&c)),
+            "no table borders: {text}"
+        );
+        assert!(
+            text.contains("host") && text.contains("db-1") && text.contains("93%"),
+            "{text}"
+        );
+        let spans: Vec<_> = lines.iter().flat_map(|l| l.spans.iter()).collect();
+        let span = |t: &str| spans.iter().find(|s| s.content.contains(t)).unwrap();
+        // Near-black text and grey labels take the terminal's own colour; white and pale backgrounds go.
+        assert_eq!(span("db-1").style.fg, None);
+        assert_eq!(span("host").style.fg, None);
+        assert_eq!(span("Disk").style.bg, None);
+        // A status colour stays.
+        assert_eq!(span("OK").style.fg, Some(Color::Rgb(0x16, 0xa3, 0x4a)));
+    }
+
+    #[test]
+    fn webhook_card_accent_becomes_a_stripe() {
+        let resolved = r#"<div style="border-left:4px solid #2EB886;padding:8px"><div style="background:linear-gradient(90deg, #2EB88622, #ffffff)">KeepalivedMasterChanged · resolved</div><p>Severity critical</p></div>"#;
+        let lines = render_rich_html(resolved, 60);
+        assert!(
+            lines.iter().all(|l| l.spans[0].content == "▎ "
+                && l.spans[0].style.fg == Some(Color::Rgb(0x2e, 0xb8, 0x86))),
+            "{lines:?}"
+        );
+        let firing =
+            r#"<div style="background:linear-gradient(90deg,#e01e5a22,#fff)">Disk FIRING</div>"#;
+        assert_eq!(
+            render_rich_html(firing, 60)[0].spans[0].style.fg,
+            Some(Color::Rgb(0xe0, 0x1e, 0x5a))
+        );
+        // No accent, no stripe.
+        assert!(
+            render_rich_html("<p>plain</p>", 60)
+                .iter()
+                .all(|l| l.spans[0].content != "▎ ")
         );
     }
 

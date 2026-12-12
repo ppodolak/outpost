@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Webhook messages read cleanly: their layout tables no longer draw
+  box-drawing borders, and the card's accent colour (its coloured left border
+  or title gradient: green for resolved, red for firing) shows as a stripe
+  down the message. Status colours on text stay; near-black text and white or
+  pale backgrounds, designed for a white email page, give way to the
+  terminal's own colours.
+
 ## 0.6.0 — 2026-12-11
 
 - Analytics: a fourth tab (`4`) with Inbox's help desk reports: new,
