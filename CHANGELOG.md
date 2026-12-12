@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.4 — 2026-12-12
 
 - `g x` opens a link in the selected message (or ticket): straight away when
   there is one, from a short list when there are several. Works without a
