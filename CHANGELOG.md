@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.6 — 2026-12-12
 
 - Calls, joined in the browser. When someone starts a call in a conversation,
   outpost shows 📹 next to it and "call in progress" in its title, and sends a
