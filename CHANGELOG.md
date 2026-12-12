@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 — 2026-12-12
 
 - Webhook messages read cleanly: their layout tables no longer draw
   box-drawing borders, and the card's accent colour (its coloured left border
