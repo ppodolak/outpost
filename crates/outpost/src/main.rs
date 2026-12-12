@@ -346,7 +346,10 @@ async fn run(cli: Cli) -> Result<()> {
                         mime: "image".into(),
                         url: Some(url.to_owned()),
                     };
-                    image = tui::media::download(&api, &a).await.ok();
+                    image = tui::media::download(&api, &a)
+                        .await
+                        .ok()
+                        .and_then(|p| tui::media::as_png(&p));
                 }
             }
             println!(

@@ -591,6 +591,93 @@ pub fn render_email(body: &str, width: usize) -> Vec<Line<'static>> {
     out
 }
 
+/// The `(label, url)` of each `<a href>` in an HTML template.
+pub fn html_links(html: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(i) = rest.find("<a ") {
+        rest = &rest[i..];
+        let Some(end) = rest.find('>') else { break };
+        let tag = &rest[..end];
+        let url = tag.find("href=").and_then(|h| {
+            let v = &tag[h + 5..];
+            let q = v.chars().next()?;
+            if q == '"' || q == '\'' {
+                v[1..].find(q).map(|e| v[1..1 + e].to_owned())
+            } else {
+                Some(v.split_whitespace().next().unwrap_or("").to_owned())
+            }
+        });
+        let body = &rest[end + 1..];
+        let close = body.find("</a>").unwrap_or(body.len());
+        let mut label = String::new();
+        let mut in_tag = false;
+        for c in body[..close].chars() {
+            match c {
+                '<' => in_tag = true,
+                '>' => in_tag = false,
+                c if !in_tag => label.push(c),
+                _ => {}
+            }
+        }
+        if let Some(url) = url {
+            let decode = |t: &str| {
+                t.replace("&amp;", "&")
+                    .replace("&quot;", "\"")
+                    .replace("&#39;", "'")
+                    .replace("&lt;", "<")
+                    .replace("&gt;", ">")
+            };
+            out.push((
+                decode(&label)
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                decode(&url),
+            ));
+        }
+        rest = &body[close..];
+    }
+    out
+}
+
+/// The `(label, url)` of each link in a Markdown message.
+pub fn markdown_links(text: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut cur: Option<(String, String)> = None;
+    for ev in Parser::new(text) {
+        match ev {
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                cur = Some((String::new(), dest_url.to_string()))
+            }
+            Event::Text(t) | Event::Code(t) => {
+                if let Some((label, _)) = cur.as_mut() {
+                    label.push_str(&t);
+                }
+            }
+            Event::End(TagEnd::Link) => out.extend(cur.take()),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The address behind a piece of underlined text: the text itself when it is
+/// an address, else the link whose label it is part of.
+pub fn link_for(text: &str, links: &[(String, String)]) -> Option<String> {
+    let t = text.trim().trim_end_matches([')', ',', '.', ';']);
+    if t.starts_with("https://") || t.starts_with("http://") {
+        return Some(t.to_owned());
+    }
+    if t.is_empty() {
+        return None;
+    }
+    links
+        .iter()
+        .find(|(label, _)| !label.is_empty() && (label.contains(t) || t.contains(label.as_str())))
+        .map(|(_, url)| url.clone())
+}
+
 /// A colour worth keeping on any terminal background: saturated enough to be
 /// a colour rather than a grey, with luminance inside `lo..=hi`.
 fn meaningful(c: &html2text::Colour, lo: f64, hi: f64) -> bool {
@@ -791,6 +878,33 @@ mod tests {
         assert_eq!(span("Disk").style.bg, None);
         // A status colour stays.
         assert_eq!(span("OK").style.fg, Some(Color::Rgb(0x16, 0xa3, 0x4a)));
+    }
+
+    #[test]
+    fn links_are_found_for_clicks() {
+        let html = r#"<p>Rule <a href="https://wiki.example/rules?id=1&amp;x=2" style="color:#ea580c">100831 (level 10)</a> <a href='https://wiki.example/meaning'>(what this rule means)</a></p>"#;
+        let links = html_links(html);
+        assert_eq!(
+            links[0],
+            (
+                "100831 (level 10)".to_owned(),
+                "https://wiki.example/rules?id=1&x=2".to_owned()
+            )
+        );
+        assert_eq!(
+            link_for("(level 10)", &links).as_deref(),
+            Some("https://wiki.example/rules?id=1&x=2")
+        );
+        assert_eq!(
+            link_for("https://a.example/x)", &[]).as_deref(),
+            Some("https://a.example/x")
+        );
+        let md = markdown_links("see [Open event](https://soc.example/e/1) now");
+        assert_eq!(
+            link_for("Open event", &md).as_deref(),
+            Some("https://soc.example/e/1")
+        );
+        assert_eq!(link_for("unrelated", &md), None);
     }
 
     #[test]

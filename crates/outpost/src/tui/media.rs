@@ -146,6 +146,37 @@ fn downloads_dir() -> PathBuf {
     if d.is_dir() { d } else { home }
 }
 
+/// What a click on the message list lands on.
+#[derive(Debug, Clone)]
+pub enum Click {
+    File(Attachment),
+    Url(String),
+}
+
+/// Opens a web or mail link with the default app. Other schemes (file:,
+/// javascript:, app links) are refused: a message should not run things.
+pub fn open_url(url: &str) -> Result<()> {
+    let lower = url.to_ascii_lowercase();
+    if !["https://", "http://", "mailto:"]
+        .iter()
+        .any(|p| lower.starts_with(p))
+    {
+        return Err(Error::Config(format!(
+            "not opening {url}: only web and mail links"
+        )));
+    }
+    let argv = outpost_core::platform::opener();
+    Command::new(&argv[0])
+        .args(&argv[1..])
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| Error::Config(format!("{}: {e}", argv[0])))?;
+    Ok(())
+}
+
 pub struct Media {
     /// `None` when images are off: captions only.
     picker: Option<Picker>,
@@ -157,7 +188,7 @@ pub struct Media {
     wanted: Vec<Attachment>,
     inflight: std::collections::HashSet<String>,
     /// Where each thumbnail was drawn this frame, for mouse clicks.
-    pub clickable: Vec<(ratatui::layout::Rect, Attachment)>,
+    pub clickable: Vec<(ratatui::layout::Rect, Click)>,
 }
 
 /// An inline image; GIFs keep playing while they are on screen.
@@ -209,6 +240,25 @@ fn host_of(url: &str) -> Option<String> {
 /// Where a downloaded attachment is kept (ADR-0015 disk cache).
 pub fn cached_path(a: &Attachment) -> PathBuf {
     paths::cache_dir().join("media").join(safe_file_name(&a.id))
+}
+
+/// A picture as a `.png` next to it, for notifiers: Inbox serves avatars as
+/// WebP without an extension, which notification centres show as nothing.
+pub fn as_png(path: &std::path::Path) -> Option<PathBuf> {
+    let png = path.with_extension("png");
+    if png.is_file() {
+        return Some(png);
+    }
+    let img = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?;
+    img.thumbnail(256, 256)
+        .save_with_format(&png, image::ImageFormat::Png)
+        .ok()?;
+    Some(png)
 }
 
 /// Downloads an attachment into the disk cache with the user's session.
@@ -308,11 +358,11 @@ impl Media {
     }
 
     /// The image drawn at a terminal cell, if any.
-    pub fn image_at(&self, column: u16, row: u16) -> Option<Attachment> {
+    pub fn click_at(&self, column: u16, row: u16) -> Option<Click> {
         self.clickable
             .iter()
             .find(|(r, _)| r.contains(ratatui::layout::Position { x: column, y: row }))
-            .map(|(_, a)| a.clone())
+            .map(|(_, c)| c.clone())
     }
 
     pub fn enabled(&self) -> bool {
@@ -628,6 +678,28 @@ fn party_gif() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn avatars_become_png_for_notifiers() {
+        let dir = std::env::temp_dir().join(format!("outpost-png-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("avatar-u1-file");
+        image::RgbImage::from_pixel(4, 4, image::Rgb([200, 30, 30]))
+            .save_with_format(&src, image::ImageFormat::WebP)
+            .unwrap();
+        let png = as_png(&src).expect("converted");
+        assert_eq!(png.extension().and_then(|e| e.to_str()), Some("png"));
+        assert_eq!(
+            image::ImageReader::open(&png)
+                .unwrap()
+                .with_guessed_format()
+                .unwrap()
+                .format(),
+            Some(image::ImageFormat::Png)
+        );
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     use super::*;
 
     #[test]

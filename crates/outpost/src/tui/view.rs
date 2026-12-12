@@ -21,6 +21,15 @@ const THUMB_COLS: u16 = 40;
 
 /// Where a thumbnail goes: the first reserved line and the attachment.
 type Slot = (usize, Attachment);
+/// A clickable run on one line of the message list: line, column, width, target.
+type ClickTarget = (usize, u16, u16, super::media::Click);
+/// Lines, each message's line range, image slots and click targets.
+type MessageLines = (
+    Vec<Line<'static>>,
+    Vec<(usize, usize)>,
+    Vec<Slot>,
+    Vec<ClickTarget>,
+);
 use super::keymap::Tab;
 
 const GROUP_GAP_SECS: i64 = 5 * 60;
@@ -555,8 +564,9 @@ fn message_lines(
     selected: Option<usize>,
     in_thread: bool,
     images: bool,
-) -> (Vec<Line<'static>>, Vec<(usize, usize)>, Vec<Slot>) {
+) -> MessageLines {
     let mut slots = Vec::new();
+    let mut targets: Vec<ClickTarget> = Vec::new();
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut ranges = Vec::new();
     let me_tag = format!("@{}", app.user_name(&app.data.me));
@@ -633,6 +643,14 @@ fn message_lines(
             Some(html) => markdown::render_rich_html(html, body_w),
             None => markdown::render(&m.text, body_w, &me_tag),
         };
+        let mut links = match &m.rich_html {
+            Some(html) => markdown::html_links(html),
+            None => markdown::markdown_links(&m.text),
+        };
+        if let Some(l) = &m.link {
+            links.push((l.title.clone().unwrap_or_default(), l.url.clone()));
+        }
+        let mut files = Vec::new();
         for mut line in body {
             line.spans.insert(0, Span::raw("  "));
             lines.push(line);
@@ -653,6 +671,7 @@ fn message_lines(
             } else {
                 "📄"
             };
+            files.push((lines.len(), a.clone()));
             lines.push(Line::from(vec![
                 Span::raw("  "),
                 Span::styled(
@@ -719,10 +738,26 @@ fn message_lines(
         for l in &mut lines[first..] {
             l.spans.insert(0, marker.clone());
         }
+        // Links (underlined text) and file lines answer clicks.
+        for (n, l) in lines.iter().enumerate().skip(first) {
+            let mut x = 0u16;
+            for span in &l.spans {
+                let w = span.content.width() as u16;
+                if span.style.add_modifier.contains(Modifier::UNDERLINED)
+                    && let Some(url) = markdown::link_for(&span.content, &links)
+                {
+                    targets.push((n, x, w, super::media::Click::Url(url)));
+                }
+                x += w;
+            }
+        }
+        for (n, a) in files {
+            targets.push((n, 0, u16::MAX, super::media::Click::File(a)));
+        }
         ranges.push((first, lines.len()));
         prev = Some(m);
     }
-    (lines, ranges, slots)
+    (lines, ranges, slots, targets)
 }
 
 /// "Anna closed the conversation", with people's names filled in.
@@ -807,6 +842,7 @@ fn render_bottom_anchored(
     area: Rect,
     selected: Option<(usize, usize)>,
     slots: &[Slot],
+    targets: &[ClickTarget],
     media: &mut Media,
 ) {
     let height = area.height as usize;
@@ -815,6 +851,21 @@ fn render_bottom_anchored(
     let selected = selected.map(|(s, e)| (s + pad, e + pad));
     let offset = message_scroll(lines.len(), height, selected);
     f.render_widget(Paragraph::new(lines).scroll((offset as u16, 0)), area);
+    for (line, x, w, click) in targets {
+        let Some(y) = (line + pad).checked_sub(offset) else {
+            continue;
+        };
+        if y >= height || *x >= area.width {
+            continue;
+        }
+        let rect = Rect {
+            x: area.x + x,
+            y: area.y + y as u16,
+            width: (*w).min(area.width - x),
+            height: 1,
+        };
+        media.clickable.push((rect, click.clone()));
+    }
     // Thumbnails only when fully visible: graphics protocols cannot clip half an image.
     for (line, a) in slots {
         let Some(y) = (line + pad).checked_sub(offset) else {
@@ -829,7 +880,9 @@ fn render_bottom_anchored(
             width: THUMB_COLS.min(area.width.saturating_sub(4)),
             height: THUMB_ROWS,
         };
-        media.clickable.push((rect, a.clone()));
+        media
+            .clickable
+            .push((rect, super::media::Click::File(a.clone())));
         match media.thumb(a) {
             Some(state) => f.render_stateful_widget(StatefulImage::default(), rect, state),
             None => f.render_widget(Line::styled("image unavailable · o to open", dim()), rect),
@@ -918,7 +971,7 @@ fn draw_channel(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
 
     let msgs = app.top_level();
     let selected = (app.focus != Focus::Sidebar).then_some(app.msg_sel);
-    let (lines, ranges, slots) = message_lines(
+    let (lines, ranges, slots, targets) = message_lines(
         app,
         &msgs,
         msgs_area.width as usize,
@@ -931,7 +984,7 @@ fn draw_channel(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     } else {
         ranges.get(app.msg_sel).copied()
     };
-    render_bottom_anchored(f, lines, msgs_area, sel_range, &slots, media);
+    render_bottom_anchored(f, lines, msgs_area, sel_range, &slots, &targets, media);
 
     draw_typing(f, app, &c.id, None, typing_area);
     let placeholder = match c.kind {
@@ -991,7 +1044,7 @@ fn draw_thread(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
         draw_typing(f, app, &c.id, Some(root), typing_area);
     }
     let msgs = app.thread_messages();
-    let (mut lines, ranges, mut slots) = message_lines(
+    let (mut lines, ranges, mut slots, mut targets) = message_lines(
         app,
         &msgs,
         msgs_area.width as usize,
@@ -1001,6 +1054,9 @@ fn draw_thread(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     );
     if let Some(&(_, root_end)) = ranges.first() {
         for (line, _) in slots.iter_mut().filter(|(l, _)| *l >= root_end) {
+            *line += 1;
+        }
+        for (line, ..) in targets.iter_mut().filter(|(l, ..)| *l >= root_end) {
             *line += 1;
         }
         let n = msgs.len().saturating_sub(1);
@@ -1022,7 +1078,15 @@ fn draw_thread(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
             (s + 1, e + 1)
         }
     });
-    render_bottom_anchored(f, lines, msgs_area, sel.filter(|_| focused), &slots, media);
+    render_bottom_anchored(
+        f,
+        lines,
+        msgs_area,
+        sel.filter(|_| focused),
+        &slots,
+        &targets,
+        media,
+    );
     draw_composer(
         f,
         app,

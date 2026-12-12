@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Links in messages are clickable: click underlined text (a webhook's "Open
+  event", a rule or runbook link, a Markdown link) to open it in the browser.
+  Only web and mail links open. A click on a file line opens the file.
+- Fixed: notifications showed no profile picture. Inbox serves avatars as WebP
+  without a file extension, which terminal-notifier rejected ("Unrecognized
+  attachment file type"); they're now converted to PNG first.
+
 ## 0.6.2 — 2026-12-12
 
 - Desk: each message in a ticket says what it is. The customer's messages

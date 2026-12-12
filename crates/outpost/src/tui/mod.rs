@@ -216,9 +216,18 @@ async fn run(
                         MouseEventKind::Down(MouseButton::Left) if app.mode == Mode::Viewer => {
                             app.on_key(crossterm::event::KeyEvent::from(crossterm::event::KeyCode::Esc))
                         }
+                        // A click on an image, a file or a link opens it.
                         MouseEventKind::Down(MouseButton::Left) => {
-                            if let Some(a) = media.image_at(m.column, m.row) {
-                                app.open_image(a);
+                            match media.click_at(m.column, m.row) {
+                                Some(media::Click::File(a)) => app.open_image(a),
+                                Some(media::Click::Url(u)) => {
+                                    let msg = match media::open_url(&u) {
+                                        Ok(()) => format!("opened {u}"),
+                                        Err(e) => e.to_string(),
+                                    };
+                                    app.flash = Some((msg, std::time::Instant::now()));
+                                }
+                                None => {}
                             }
                             vec![]
                         }
@@ -309,7 +318,8 @@ async fn run(
                             Some(cached)
                         } else {
                             media::download(&api, &a).await.ok()
-                        };
+                        }
+                        .and_then(|p| media::as_png(&p));
                         notify::deliver(&n, notifier.as_deref());
                     });
                 }
