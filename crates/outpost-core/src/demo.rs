@@ -787,11 +787,26 @@ fn update_ticket(state: &mut Snapshot, id: &str, f: impl FnOnce(&mut Ticket)) ->
 
 /// Plausible numbers for the demo's Analytics tab.
 pub fn sample_analytics(days: u32) -> Analytics {
-    let points = days.min(30) as usize;
-    let wave = |i: usize, base: f64, swing: f64| {
-        (base + swing * ((i as f64) * 0.7).sin()).max(0.0).round() as u64
+    // Daily points up to 60 days, weekly beyond (as Inbox does), dated back from today.
+    let weekly = days > 60;
+    let step = if weekly { 7 } else { 1 };
+    let points = days.div_ceil(step) as usize;
+    let scale = step as f64;
+    let wave = move |i: usize, base: f64, swing: f64| {
+        (scale * (base + swing * ((i as f64) * 0.7).sin()))
+            .max(0.0)
+            .round() as u64
     };
-    let label = |i: usize| format!("day {}", i + 1);
+    let today = jiff::civil::date(1970, 1, 1)
+        .checked_add(jiff::Span::new().days(jiff::Timestamp::now().as_second() / 86_400))
+        .unwrap_or_default();
+    let label = move |i: usize| {
+        let back = i64::from(step) * (points - 1 - i) as i64;
+        today
+            .checked_sub(jiff::Span::new().days(back))
+            .map(|d| d.to_string())
+            .unwrap_or_default()
+    };
     let series = |base_a: f64, base_b: f64| -> Vec<Bucket> {
         (0..points)
             .map(|i| Bucket {
@@ -815,7 +830,7 @@ pub fn sample_analytics(days: u32) -> Analytics {
     };
     Analytics {
         days,
-        weekly: days > 60,
+        weekly,
         clamped: false,
         new,
         replied: new * 9 / 10,

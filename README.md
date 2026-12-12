@@ -166,6 +166,8 @@ Signed in to `prod` as you@yourcompany.com.
 
 ![The help desk: triage longest-waiting first, assign, reply in $EDITOR with the To/Cc header, confirm, close](docs/assets/desk.gif)
 
+![Analytics: help desk volumes and response times, charts of new vs closed and closed vs reopened, open and snoozed over time, the teammates table](docs/assets/analytics.gif)
+
 Press `?` for every key and `ctrl-k` for the palette. The essentials:
 
 **Getting around**
@@ -173,6 +175,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 | Key | |
 |---|---|
 | `1` `2` `3` `4` | Activity, Chat, Desk, Analytics (`r` there: 7 / 30 / 90 days) |
+| click | an image, a file or a link in a message opens it |
 | `j` `k` · `h` `l` · `tab` | move, switch panes |
 | `enter` | open a channel or thread, jump from Activity |
 | `]u` | next unread conversation |

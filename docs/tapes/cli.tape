@@ -7,7 +7,7 @@ Require jq
 Set Shell "bash"
 Set FontSize 16
 Set Width 1200
-Set Height 520
+Set Height 600
 Set Padding 20
 Set Theme "Catppuccin Mocha"
 Set TypingSpeed 45ms
@@ -25,4 +25,7 @@ Sleep 2s
 Type "outpost chat send '#backend' 'deploy is out 🚀'" Sleep 300ms Enter
 Sleep 2s
 Type "outpost desk list --json | jq -r '.[] | [.waiting_since, .customer, .subject] | @tsv'" Sleep 300ms Enter
+Sleep 4s
+Type "clear" Enter
+Type "outpost analytics --days 30" Sleep 300ms Enter
 Sleep 4s

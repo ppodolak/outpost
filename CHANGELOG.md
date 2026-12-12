@@ -1,10 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.6.3 — 2026-12-12
 
 - Links in messages are clickable: click underlined text (a webhook's "Open
   event", a rule or runbook link, a Markdown link) to open it in the browser.
   Only web and mail links open. A click on a file line opens the file.
+- Demo Analytics follow the range (90 days: weekly, dated points) and the
+  "loading" message clears when the numbers arrive. GIFs re-recorded, with a
+  new one for Analytics.
 - Fixed: notifications showed no profile picture. Inbox serves avatars as WebP
   without a file extension, which terminal-notifier rejected ("Unrecognized
   attachment file type"); they're now converted to PNG first.

@@ -2519,7 +2519,16 @@ impl App {
                     .min(self.visible_tickets().len().saturating_sub(1));
             }
             Event::CustomEmojiUpdated(names) => self.data.custom_emoji = names,
-            Event::AnalyticsLoaded(a) => self.analytics = Some(a),
+            Event::AnalyticsLoaded(a) => {
+                self.analytics = Some(a);
+                if self
+                    .flash
+                    .as_ref()
+                    .is_some_and(|(m, _)| m.starts_with("loading the last"))
+                {
+                    self.flash = None;
+                }
+            }
             Event::Notice(text) => self.flash = Some((text, Instant::now())),
             Event::ActivityAdded(a) => {
                 if a.kind == ActivityKind::Reminder {
