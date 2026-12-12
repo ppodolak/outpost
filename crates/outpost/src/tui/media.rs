@@ -43,6 +43,34 @@ fn limits() -> Limits {
 
 /// Decodes PNG, JPEG, GIF or WebP from untrusted bytes, refusing anything
 /// over the size limits before the pixels are allocated.
+/// An avatar as a circle: the centre square, corners made transparent.
+pub fn round(d: Decoded) -> Decoded {
+    let frames = d
+        .frames
+        .into_iter()
+        .map(|(img, delay)| {
+            let side = img.width().min(img.height());
+            let mut sq = img
+                .crop_imm(
+                    (img.width() - side) / 2,
+                    (img.height() - side) / 2,
+                    side,
+                    side,
+                )
+                .to_rgba8();
+            let r = side as f32 / 2.0;
+            for (x, y, px) in sq.enumerate_pixels_mut() {
+                let (dx, dy) = (x as f32 + 0.5 - r, y as f32 + 0.5 - r);
+                // A pixel of soft edge so the circle is not jagged.
+                let cover = (r - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                px[3] = (f32::from(px[3]) * cover) as u8;
+            }
+            (DynamicImage::ImageRgba8(sq), delay)
+        })
+        .collect();
+    Decoded { frames }
+}
+
 pub fn decode(bytes: &[u8]) -> Result<Decoded> {
     if bytes.len() > MAX_BYTES {
         return Err(Error::Config("image larger than 25 MB".into()));
@@ -245,7 +273,7 @@ pub fn cached_path(a: &Attachment) -> PathBuf {
 /// A picture as a `.png` next to it, for notifiers: Inbox serves avatars as
 /// WebP without an extension, which notification centres show as nothing.
 pub fn as_png(path: &std::path::Path) -> Option<PathBuf> {
-    let png = path.with_extension("png");
+    let png = path.with_extension("round.png");
     if png.is_file() {
         return Some(png);
     }
@@ -255,7 +283,11 @@ pub fn as_png(path: &std::path::Path) -> Option<PathBuf> {
         .ok()?
         .decode()
         .ok()?;
-    img.thumbnail(256, 256)
+    let round = round(Decoded {
+        frames: vec![(img.thumbnail(256, 256), Duration::ZERO)],
+    });
+    round.frames[0]
+        .0
         .save_with_format(&png, image::ImageFormat::Png)
         .ok()?;
     Some(png)
@@ -417,7 +449,17 @@ impl Media {
             return None;
         }
         // ponytail: decodes on the UI thread at first view; fine for chat-sized images, move to spawn_blocking for large ones.
-        let d = self.fetch(a).and_then(|b| decode(&b)).map(Arc::new);
+        let d = self
+            .fetch(a)
+            .and_then(|b| decode(&b))
+            .map(|d| {
+                if a.id.starts_with("avatar-") {
+                    round(d)
+                } else {
+                    d
+                }
+            })
+            .map(Arc::new);
         if let Err(e) = &d {
             tracing::debug!("image {}: {e}", a.name);
         }
@@ -680,6 +722,26 @@ fn party_gif() -> Vec<u8> {
 mod tests {
 
     #[test]
+    fn avatars_are_round() {
+        let img = DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            40,
+            30,
+            image::Rgba([10, 200, 10, 255]),
+        ));
+        let d = round(Decoded {
+            frames: vec![(img, Duration::ZERO)],
+        });
+        let out = d.frames[0].0.to_rgba8();
+        assert_eq!(out.dimensions(), (30, 30), "the centre square");
+        assert_eq!(out.get_pixel(0, 0)[3], 0, "corners are transparent");
+        assert_eq!(out.get_pixel(15, 15)[3], 255, "the middle stays");
+        assert!(
+            out.get_pixel(15, 0)[3] > 0,
+            "the edge of the circle touches the side"
+        );
+    }
+
+    #[test]
     fn avatars_become_png_for_notifiers() {
         let dir = std::env::temp_dir().join(format!("outpost-png-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -688,7 +750,7 @@ mod tests {
             .save_with_format(&src, image::ImageFormat::WebP)
             .unwrap();
         let png = as_png(&src).expect("converted");
-        assert_eq!(png.extension().and_then(|e| e.to_str()), Some("png"));
+        assert!(png.to_string_lossy().ends_with(".round.png"));
         assert_eq!(
             image::ImageReader::open(&png)
                 .unwrap()
