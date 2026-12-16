@@ -5,6 +5,10 @@
 - Desk views: `v` in Desk switches the list between all, mine, unassigned and
   snoozed tickets; the palette (`ctrl-k`) has a view per tag and per inbox
   ("Desk view: #billing"). The list's title shows the view.
+- Calls already going on when outpost starts show their 📹 at once (Inbox
+  lists them when outpost connects). Only calls that started in the last two
+  minutes send a notification, so opening outpost mid-afternoon does not
+  announce every running call.
 
 ## 0.6.6 — 2026-12-12
 

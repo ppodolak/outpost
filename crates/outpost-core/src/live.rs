@@ -791,6 +791,7 @@ pub fn decode(
                     .filter(|x| x["leftAt"].is_null())
                     .map(|x| s(&x["userId"]))
                     .collect(),
+                started_at: p["startedAt"].as_f64().unwrap_or(0.0) as i64,
             })]
         }
         "MessagePinUpdated" => {
@@ -2593,7 +2594,7 @@ mod tests {
             none,
         );
         assert!(
-            matches!(&call[..], [Decoded::Event(Event::CallChanged { channel_id, active: true, video: true, participants })]
+            matches!(&call[..], [Decoded::Event(Event::CallChanged { channel_id, active: true, video: true, participants, started_at: 1 })]
             if channel_id == "c1" && participants == &vec!["u1".to_owned()])
         );
         let pin = decode(

@@ -2684,7 +2684,8 @@ impl App {
                 active,
                 video,
                 participants,
-            } => self.call_changed(channel_id, active, video, participants),
+                started_at,
+            } => self.call_changed(channel_id, active, video, participants, started_at),
             Event::ActivityAdded(a) => {
                 if a.kind == ActivityKind::Reminder {
                     let place = match &a.target {
@@ -2708,9 +2709,18 @@ impl App {
         }
     }
 
-    /// A call started, changed or ended. A new call you're not in notifies,
-    /// unless the conversation is muted or notifications are paused in Inbox.
-    fn call_changed(&mut self, channel_id: Id, active: bool, video: bool, participants: Vec<Id>) {
+    /// A call started, changed or ended. A call you're not in that started in
+    /// the last two minutes notifies, unless the conversation is muted or
+    /// notifications are paused in Inbox. Calls already going on when outpost
+    /// connects (the server lists them) only get the 📹.
+    fn call_changed(
+        &mut self,
+        channel_id: Id,
+        active: bool,
+        video: bool,
+        participants: Vec<Id>,
+        started_at: i64,
+    ) {
         if !active || participants.is_empty() {
             self.calls.remove(&channel_id);
             return;
@@ -2722,7 +2732,8 @@ impl App {
         let Some(c) = self.data.channels.iter().find(|c| c.id == channel_id) else {
             return;
         };
-        if !new || me_in || c.muted || self.data.notify.paused {
+        let fresh = started_at == 0 || now_secs() * 1000 - started_at < 120_000;
+        if !new || !fresh || me_in || c.muted || self.data.notify.paused {
             return;
         }
         let place = match c.kind {
@@ -3216,6 +3227,7 @@ mod tests {
             active: true,
             video: true,
             participants: vec![other.clone()],
+            started_at: now_secs() * 1000,
         });
         assert_eq!(a.calls.get(&c.id).map(Vec::len), Some(1));
         assert_eq!(a.notices.len(), 1, "a new call notifies");
@@ -3225,6 +3237,7 @@ mod tests {
             active: true,
             video: true,
             participants: vec![other.clone(), a.data.me.clone()],
+            started_at: now_secs() * 1000,
         });
         assert_eq!(a.notices.len(), 1, "someone joining does not notify again");
         a.web_url = "https://inbox.example".into();
@@ -3237,8 +3250,19 @@ mod tests {
             active: false,
             video: true,
             participants: vec![],
+            started_at: 0,
         });
         assert!(a.calls.is_empty());
+        // A call going on for an hour when outpost connects: 📹, no notification.
+        a.on_event(Event::CallChanged {
+            channel_id: c.id.clone(),
+            active: true,
+            video: true,
+            participants: vec![other.clone()],
+            started_at: (now_secs() - 3600) * 1000,
+        });
+        assert!(a.calls.contains_key(&c.id));
+        assert_eq!(a.notices.len(), 1, "an old call does not notify");
     }
 
     #[test]

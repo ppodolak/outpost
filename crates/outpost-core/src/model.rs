@@ -449,6 +449,8 @@ pub enum Event {
         video: bool,
         /// Who is in it.
         participants: Vec<Id>,
+        /// When it started, Unix milliseconds (0 when unknown).
+        started_at: i64,
     },
     /// A line for the status bar, e.g. how a bulk action went.
     Notice(String),
