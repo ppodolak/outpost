@@ -1173,7 +1173,13 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     let block = panel(
         Line::from(vec![
             Span::styled(" support@ ", bold()),
-            Span::styled(format!("· open {open} · longest waiting first "), dim()),
+            Span::styled(
+                format!(
+                    "· {} · open {open} · longest waiting first · v view ",
+                    app.desk_view.label()
+                ),
+                dim(),
+            ),
             Span::styled(
                 if app.marked.is_empty() {
                     String::new()

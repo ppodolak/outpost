@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Desk views: `v` in Desk switches the list between all, mine, unassigned and
+  snoozed tickets; the palette (`ctrl-k`) has a view per tag and per inbox
+  ("Desk view: #billing"). The list's title shows the view.
+
 ## 0.6.6 — 2026-12-12
 
 - Calls, joined in the browser. When someone starts a call in a conversation,

@@ -13,11 +13,40 @@ pub enum Tab {
     Analytics,
 }
 
+/// Which tickets the Desk list shows.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum DeskView {
+    /// Open and snoozed.
+    #[default]
+    All,
+    Mine,
+    Unassigned,
+    Snoozed,
+    Tag(String),
+    Inbox(String),
+}
+
+impl DeskView {
+    pub fn label(&self) -> String {
+        match self {
+            DeskView::All => "all".into(),
+            DeskView::Mine => "mine".into(),
+            DeskView::Unassigned => "unassigned".into(),
+            DeskView::Snoozed => "snoozed".into(),
+            DeskView::Tag(t) => format!("#{t}"),
+            DeskView::Inbox(i) => i.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// `g x`: the links in the selected message (or ticket), to open one.
     OpenLinks,
     OpenUrl(String),
+    /// Desk: the next of all / mine / unassigned / snoozed.
+    NextDeskView,
+    SetDeskView(DeskView),
     /// `g v`: the conversation in Inbox's web app, to start or join its call.
     JoinCall,
     Up,
@@ -135,6 +164,11 @@ static ACTIONS: &[(&str, Action, &str)] = &[
         Action::GoTab(Tab::Analytics),
         "Analytics tab",
     ),
+    (
+        "desk-view",
+        Action::NextDeskView,
+        "Desk: all / mine / unassigned / snoozed",
+    ),
     ("next-tab", Action::NextTab, "next tab"),
     ("prev-tab", Action::PrevTab, "previous tab"),
     ("next-unread", Action::NextUnread, "next unread"),
@@ -226,6 +260,7 @@ static DEFAULTS: &[(&str, &str)] = &[
     ("n", "desk-note"),
     ("R", "desk-reply-all"),
     ("F", "desk-forward"),
+    ("v", "desk-view"),
     ("N", "desk-new"),
     ("t", "ticket-tags"),
     ("c", "ticket-close"),

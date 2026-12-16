@@ -9,7 +9,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use outpost_core::compose::Recipients;
 use outpost_core::model::*;
 
-use super::keymap::{self, Action, Binding, Keymap, Lookup, Tab};
+use super::keymap::{self, Action, Binding, DeskView, Keymap, Lookup, Tab};
 
 pub const REACTIONS: [&str; 8] = ["👍", "🎉", "😂", "👀", "🚀", "✅", "🙏", "🔥"];
 const TYPING_FOR: Duration = Duration::from_secs(5);
@@ -258,6 +258,8 @@ pub struct App {
     pub calls: std::collections::HashMap<Id, Vec<Id>>,
     /// Inbox's web app, where calls happen (`g v`).
     pub web_url: String,
+    /// Which tickets the Desk list shows (`v`, or the palette).
+    pub desk_view: DeskView,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -344,6 +346,7 @@ impl App {
             link_choices: None,
             calls: std::collections::HashMap::new(),
             web_url: "https://inbox.elasticemail.com".into(),
+            desk_view: DeskView::All,
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -486,12 +489,33 @@ impl App {
     }
 
     /// Tickets shown in the Desk list: open and snoozed, longest waiting first.
+    /// Tickets in the Desk list: the current view of open and snoozed ones.
     pub fn visible_tickets(&self) -> Vec<&Ticket> {
+        let me = &self.data.me;
         self.data
             .tickets
             .iter()
             .filter(|t| t.status != TicketStatus::Closed)
+            .filter(|t| match &self.desk_view {
+                DeskView::All => true,
+                DeskView::Mine => t.assignee.as_ref() == Some(me),
+                DeskView::Unassigned => t.assignee.is_none(),
+                DeskView::Snoozed => t.status == TicketStatus::Snoozed,
+                DeskView::Tag(tag) => t.tags.iter().any(|x| x == tag),
+                DeskView::Inbox(inbox) => &t.inbox == inbox,
+            })
             .collect()
+    }
+
+    fn set_desk_view(&mut self, view: DeskView) -> Vec<Command> {
+        self.desk_view = view;
+        self.ticket_sel = 0;
+        let n = self.visible_tickets().len();
+        self.say(format!(
+            "Desk: {} · {n} ticket{}",
+            self.desk_view.label(),
+            if n == 1 { "" } else { "s" }
+        ))
     }
 
     pub fn selected_ticket(&self) -> Option<&Ticket> {
@@ -696,6 +720,37 @@ impl App {
                 label: format!("outpost {v} is out: how to upgrade"),
                 hint: "update".into(),
                 action: Action::ShowUpgrade,
+            });
+        }
+        // Desk views: the fixed ones, then one per tag and per inbox in the queue.
+        let mut views = vec![
+            DeskView::All,
+            DeskView::Mine,
+            DeskView::Unassigned,
+            DeskView::Snoozed,
+        ];
+        for t in self
+            .data
+            .tickets
+            .iter()
+            .filter(|t| t.status != TicketStatus::Closed)
+        {
+            for tag in &t.tags {
+                let v = DeskView::Tag(tag.clone());
+                if !views.contains(&v) {
+                    views.push(v);
+                }
+            }
+            let v = DeskView::Inbox(t.inbox.clone());
+            if !t.inbox.is_empty() && !views.contains(&v) {
+                views.push(v);
+            }
+        }
+        for v in views {
+            items.push(PaletteItem {
+                label: format!("Desk view: {}", v.label()),
+                hint: "tickets".into(),
+                action: Action::SetDeskView(v),
             });
         }
         for (name, query) in &self.searches {
@@ -1752,6 +1807,20 @@ impl App {
             }
             Action::OpenLinks => return self.open_links(),
             Action::JoinCall => return self.join_call(),
+            Action::NextDeskView if self.tab == Tab::Desk => {
+                let next = match self.desk_view {
+                    DeskView::All => DeskView::Mine,
+                    DeskView::Mine => DeskView::Unassigned,
+                    DeskView::Unassigned => DeskView::Snoozed,
+                    _ => DeskView::All,
+                };
+                return self.set_desk_view(next);
+            }
+            Action::NextDeskView => {}
+            Action::SetDeskView(v) => {
+                self.tab = Tab::Desk;
+                return self.set_desk_view(v);
+            }
             Action::OpenUrl(url) => self.media_requests.push(MediaRequest::OpenUrl(url)),
             Action::Palette => {
                 self.link_choices = None;
@@ -3084,6 +3153,49 @@ mod tests {
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
             "{cmds:?}"
         );
+    }
+
+    #[test]
+    fn desk_views_filter_the_queue() {
+        let mut a = app();
+        typed(&mut a, "3");
+        let all = a.visible_tickets().len();
+        let me = a.data.me.clone();
+        let mine = a
+            .data
+            .tickets
+            .iter()
+            .filter(|t| t.status != TicketStatus::Closed && t.assignee.as_ref() == Some(&me))
+            .count();
+        typed(&mut a, "v");
+        assert_eq!(a.desk_view, DeskView::Mine);
+        assert_eq!(a.visible_tickets().len(), mine);
+        assert!(
+            a.visible_tickets()
+                .iter()
+                .all(|t| t.assignee.as_ref() == Some(&me))
+        );
+        typed(&mut a, "v");
+        assert!(a.visible_tickets().iter().all(|t| t.assignee.is_none()));
+        typed(&mut a, "vv");
+        assert_eq!(a.desk_view, DeskView::All);
+        assert_eq!(a.visible_tickets().len(), all);
+        // A tag view from the palette.
+        let tag = a
+            .data
+            .tickets
+            .iter()
+            .flat_map(|t| t.tags.clone())
+            .next()
+            .unwrap();
+        let item = a
+            .palette_items()
+            .into_iter()
+            .find(|i| i.label == format!("Desk view: #{tag}"))
+            .unwrap();
+        a.apply(item.action);
+        assert!(!a.visible_tickets().is_empty());
+        assert!(a.visible_tickets().iter().all(|t| t.tags.contains(&tag)));
     }
 
     #[test]
