@@ -199,6 +199,17 @@ async fn run(
         if let Err(e) = terminal.draw(|f| view::draw(f, &app, &mut media)) {
             break Err(e.into());
         }
+        // A picture moved or went away: clear its old pixels with a full repaint.
+        if media.images_moved() {
+            let redraw = terminal.clear().and_then(|_| {
+                terminal
+                    .draw(|f| view::draw(f, &app, &mut media))
+                    .map(|_| ())
+            });
+            if let Err(e) = redraw {
+                break Err(e.into());
+            }
+        }
         let cmds = tokio::select! {
             ev = input.next() => match ev {
                 Some(Ok(TermEvent::Key(k))) if k.kind != KeyEventKind::Release => app.on_key(k),

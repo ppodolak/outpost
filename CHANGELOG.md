@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: pictures left stray pixels behind (a line beside an image in Warp)
+  after scrolling. When a picture moves or leaves the screen, outpost now
+  repaints the whole screen once.
+- Thumbnails and avatars are shrunk with a smoothing filter, so text in
+  screenshots stays readable instead of breaking into noise.
+
 ## 0.6.7 — 2026-12-16
 
 - Desk views: `v` in Desk switches the list between all, mine, unassigned and

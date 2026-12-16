@@ -229,8 +229,15 @@ fn pad(s: &str, width: usize) -> String {
     t + &" ".repeat(fill)
 }
 
+/// Shrinks pictures with a smoothing filter: the default (nearest pixel)
+/// turns screenshots' text into noise.
+fn smooth() -> ratatui_image::Resize {
+    ratatui_image::Resize::Fit(Some(ratatui_image::FilterType::Triangle))
+}
+
 pub fn draw(f: &mut Frame, app: &App, media: &mut Media) {
     media.clickable.clear();
+    media.images_before = std::mem::take(&mut media.images_now);
     let [top, body, status] = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(3),
@@ -921,7 +928,12 @@ fn render_bottom_anchored(
                     height: 1,
                 };
                 if let Some(state) = media.thumb(a) {
-                    f.render_stateful_widget(StatefulImage::default(), rect, state);
+                    f.render_stateful_widget(
+                        StatefulImage::default().resize(smooth()),
+                        rect,
+                        state,
+                    );
+                    media.images_now.push(rect);
                 }
             }
             continue;
@@ -939,7 +951,10 @@ fn render_bottom_anchored(
             .clickable
             .push((rect, super::media::Click::File(a.clone())));
         match media.thumb(a) {
-            Some(state) => f.render_stateful_widget(StatefulImage::default(), rect, state),
+            Some(state) => {
+                f.render_stateful_widget(StatefulImage::default().resize(smooth()), rect, state);
+                media.images_now.push(rect);
+            }
             None => f.render_widget(Line::styled("image unavailable · o to open", dim()), rect),
         }
     }
@@ -1519,6 +1534,7 @@ fn draw_viewer(f: &mut Frame, app: &App, media: &mut Media) {
                 height: size.height.min(inner.height),
             };
             f.render_stateful_widget(StatefulImage::default().resize(resize), rect, state);
+            media.images_now.push(rect);
         }
         None => f.render_widget(
             Paragraph::new(Span::styled(

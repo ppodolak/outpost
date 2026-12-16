@@ -217,6 +217,9 @@ pub struct Media {
     inflight: std::collections::HashSet<String>,
     /// Where each thumbnail was drawn this frame, for mouse clicks.
     pub clickable: Vec<(ratatui::layout::Rect, Click)>,
+    /// Where pictures were drawn this frame and the one before.
+    pub images_now: Vec<ratatui::layout::Rect>,
+    pub images_before: Vec<ratatui::layout::Rect>,
 }
 
 /// An inline image; GIFs keep playing while they are on screen.
@@ -355,6 +358,8 @@ impl Media {
             wanted: Vec::new(),
             inflight: std::collections::HashSet::new(),
             clickable: Vec::new(),
+            images_now: Vec::new(),
+            images_before: Vec::new(),
         }
     }
 
@@ -395,6 +400,15 @@ impl Media {
             .iter()
             .find(|(r, _)| r.contains(ratatui::layout::Position { x: column, y: row }))
             .map(|(_, c)| c.clone())
+    }
+
+    /// A picture left a place it was drawn at. Terminals keep its pixels
+    /// there (ratatui only rewrites changed text), so the screen needs a
+    /// full repaint.
+    pub fn images_moved(&self) -> bool {
+        self.images_before
+            .iter()
+            .any(|r| !self.images_now.contains(r))
     }
 
     pub fn enabled(&self) -> bool {
@@ -720,6 +734,25 @@ fn party_gif() -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_picture_that_moves_asks_for_a_repaint() {
+        use ratatui::layout::Rect;
+        let mut m = Media::new(None, true);
+        let at = |y| Rect {
+            x: 3,
+            y,
+            width: 30,
+            height: 8,
+        };
+        m.images_before = vec![at(10)];
+        m.images_now = vec![at(10)];
+        assert!(!m.images_moved(), "same place: nothing to clean");
+        m.images_now = vec![at(7)];
+        assert!(m.images_moved(), "scrolled: the old place keeps pixels");
+        m.images_before = vec![];
+        assert!(!m.images_moved(), "a new picture leaves nothing behind");
+    }
 
     #[test]
     fn avatars_are_round() {
