@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.7 — 2026-12-16
 
 - Desk views: `v` in Desk switches the list between all, mine, unassigned and
   snoozed tickets; the palette (`ctrl-k`) has a view per tag and per inbox
