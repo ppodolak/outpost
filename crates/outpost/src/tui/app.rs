@@ -260,6 +260,10 @@ pub struct App {
     pub web_url: String,
     /// Which tickets the Desk list shows (`v`, or the palette).
     pub desk_view: DeskView,
+    /// Desk: the customer panel is open (`I`), and customers loaded so far
+    /// by ticket (`None`: Inbox has no contact for it).
+    pub customer_panel: bool,
+    pub customers: std::collections::HashMap<Id, Option<Customer>>,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -347,6 +351,8 @@ impl App {
             calls: std::collections::HashMap::new(),
             web_url: "https://inbox.elasticemail.com".into(),
             desk_view: DeskView::All,
+            customer_panel: false,
+            customers: std::collections::HashMap::new(),
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -864,6 +870,15 @@ impl App {
             && self.requested.insert(id.clone())
         {
             out.push(Command::LoadTicket { ticket_id: id });
+        }
+        // The customer of the selected ticket, once, while the panel is open.
+        let customer = self.selected_ticket().map(|t| t.id.clone());
+        if self.tab == Tab::Desk
+            && self.customer_panel
+            && let Some(id) = customer
+            && self.requested.insert(format!("customer-{id}"))
+        {
+            out.push(Command::LoadCustomer { ticket_id: id });
         }
         out
     }
@@ -1523,6 +1538,27 @@ impl App {
                 return self.ask_ai(question);
             }
             (Some("ai"), None) => return self.apply(Action::AskAi),
+            (Some("cnote"), Some(_)) => {
+                let text = line
+                    .split_once(char::is_whitespace)
+                    .map(|(_, t)| t.trim())
+                    .unwrap_or("")
+                    .to_owned();
+                let Some(t) = self.selected_ticket() else {
+                    return self.say("select a ticket first (Desk)".into());
+                };
+                let ticket_id = t.id.clone();
+                let Some(Some(c)) = self.customers.get(&ticket_id) else {
+                    return self.say("no customer loaded for this ticket: I shows it".into());
+                };
+                let contact_id = c.id.clone();
+                self.say(format!("adding a note about {}…", c.name));
+                return vec![Command::AddCustomerNote {
+                    ticket_id,
+                    contact_id,
+                    text,
+                }];
+            }
             (Some("profile" | "ws"), None) => {
                 let list = if self.profiles.is_empty() {
                     "none in config".to_owned()
@@ -1817,6 +1853,10 @@ impl App {
                 return self.set_desk_view(next);
             }
             Action::NextDeskView => {}
+            Action::ToggleCustomer if self.tab == Tab::Desk => {
+                self.customer_panel = !self.customer_panel;
+            }
+            Action::ToggleCustomer => {}
             Action::SetDeskView(v) => {
                 self.tab = Tab::Desk;
                 return self.set_desk_view(v);
@@ -2679,6 +2719,12 @@ impl App {
                 }
             }
             Event::Notice(text) => self.flash = Some((text, Instant::now())),
+            Event::CustomerLoaded {
+                ticket_id,
+                customer,
+            } => {
+                self.customers.insert(ticket_id, customer);
+            }
             Event::CallChanged {
                 channel_id,
                 active,
@@ -3162,6 +3208,37 @@ mod tests {
         assert!(
             matches!(&cmds[..], [Command::DeskReply { ticket_id, text, note: false, recipients: None, .. }]
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn customer_panel_loads_once_and_takes_notes() {
+        let mut a = app();
+        typed(&mut a, "3");
+        let id = a.selected_ticket().unwrap().id.clone();
+        let cmds = typed(&mut a, "I");
+        assert!(a.customer_panel);
+        assert!(
+            cmds.iter()
+                .any(|c| matches!(c, Command::LoadCustomer { ticket_id } if *ticket_id == id)),
+            "{cmds:?}"
+        );
+        assert!(
+            !typed(&mut a, "II")
+                .iter()
+                .any(|c| matches!(c, Command::LoadCustomer { .. })),
+            "loaded once"
+        );
+        let customer = outpost_core::demo::sample_customer(&a.data, &id);
+        a.on_event(Event::CustomerLoaded {
+            ticket_id: id.clone(),
+            customer,
+        });
+        typed(&mut a, ":cnote prefers email over chat");
+        let cmds = a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(
+            cmds.iter().any(|c| matches!(c, Command::AddCustomerNote { ticket_id, text, .. } if *ticket_id == id && text == "prefers email over chat")),
             "{cmds:?}"
         );
     }

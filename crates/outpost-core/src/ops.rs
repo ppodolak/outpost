@@ -389,3 +389,21 @@ pub struct SetConversationNotification;
     variables_derives = "Debug, Clone"
 )]
 pub struct Analytics;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/Contact.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct Contact;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/AddContactNote.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct AddContactNote;

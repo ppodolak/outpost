@@ -102,6 +102,15 @@ impl Respond for FakeInbox {
                 "analyticsTeammates": { "__typename": "Error", "errorCode": "ACCESS_DENIED", "errorMessage": "no" },
                 "analyticsAiSupport": { "__typename": "AnalyticsAiSupportResult",
                     "outcomes": { "handledCount": 3, "resolvedCount": 2, "stillInProgressCount": 0, "handedOverCount": 1, "takenOverCount": 0 } } }),
+            "Contact" => json!({
+                "contactByConversation": { "__typename": "Contact", "_id": "k1", "displayName": "Jan Nowak", "email": "jan@acme.io",
+                    "phone": null, "isBlocked": false, "attributes": [{ "label": "Plan", "value": "Pro" }, { "label": "Empty", "value": null }] },
+                "contactNotes": { "__typename": "ContactNotesList", "contactId": "k1", "items": [
+                    { "_id": "n1", "value": "older", "createdAt": "1765300000000", "authorUser": "u1" },
+                    { "_id": "n2", "value": "newer", "createdAt": "1765400000000", "authorUser": "me" }] } }),
+            "AddContactNote" => {
+                json!({ "addContactNote": { "__typename": "AddContactNote", "_id": "n3", "success": true } })
+            }
             "CreateMessage" => {
                 json!({ "createMessage": { "__typename": "CreateMessage", "success": true, "errors": [],
                 "message": { "_id": "sent1", "userId": "me", "content": v["content"], "createdAt": "1765400100000",
@@ -268,6 +277,43 @@ async fn main_flows_against_a_mock_inbox() {
                 .as_str()
                 .unwrap_or("")
                 .is_empty()
+    );
+
+    // The customer behind a ticket, and a note about them.
+    let ev = live
+        .handle(Command::LoadCustomer {
+            ticket_id: "t2".into(),
+        })
+        .await
+        .expect("customer");
+    let c = ev
+        .iter()
+        .find_map(|e| match e {
+            Event::CustomerLoaded { customer, .. } => customer.clone(),
+            _ => None,
+        })
+        .expect("a contact");
+    assert_eq!(
+        (c.name.as_str(), c.email.as_deref()),
+        ("Jan Nowak", Some("jan@acme.io"))
+    );
+    assert_eq!(
+        c.attributes,
+        vec![("Plan".to_owned(), "Pro".to_owned())],
+        "empty fields are left out"
+    );
+    assert_eq!(c.notes[0].text, "newer", "newest note first");
+    live.handle(Command::AddCustomerNote {
+        ticket_id: "t2".into(),
+        contact_id: c.id.clone(),
+        text: "VIP".into(),
+    })
+    .await
+    .expect("note");
+    let added = &fake.calls("AddContactNote")[0];
+    assert_eq!(
+        (added["contactId"].as_str(), added["value"].as_str()),
+        (Some("k1"), Some("VIP"))
     );
 
     // Notification level, saved in Inbox and reflected in the channel.

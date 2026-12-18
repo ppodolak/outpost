@@ -92,7 +92,8 @@ pub fn kinds(e: &Event, snap: &Snapshot) -> Vec<&'static str> {
         Event::CustomEmojiUpdated(_)
         | Event::Notice(_)
         | Event::AnalyticsLoaded(_)
-        | Event::CallChanged { .. } => vec![],
+        | Event::CallChanged { .. }
+        | Event::CustomerLoaded { .. } => vec![],
         Event::MessagesLoaded { .. } | Event::SearchResults { .. } | Event::ActivityAdded(_) => {
             vec![]
         }

@@ -179,6 +179,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 | `g x` | open a link in the selected message or ticket |
 | `g v` | start or join the conversation's call, in Inbox's web app |
 | `v` (Desk) | all / mine / unassigned / snoozed tickets; per tag or inbox from `ctrl-k` |
+| `I` (Desk) | the customer: details, fields, notes; `:cnote <text>` adds a note |
 | `j` `k` · `h` `l` · `tab` | move, switch panes |
 | `enter` | open a channel or thread, jump from Activity |
 | `]u` | next unread conversation |

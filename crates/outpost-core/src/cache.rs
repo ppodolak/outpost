@@ -293,6 +293,7 @@ impl Cache {
             | Event::SearchResults { .. }
             | Event::CustomEmojiUpdated(_)
             | Event::CallChanged { .. }
+            | Event::CustomerLoaded { .. }
             | Event::Notice(_)
             | Event::AnalyticsLoaded(_) => Ok(()),
             Event::MessageDeleted { message_id, .. } => {

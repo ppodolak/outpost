@@ -1,0 +1,12 @@
+query Contact($conversationId: String!) {
+  contactByConversation(conversationId: $conversationId) {
+    __typename
+    ... on Contact { _id displayName name email phone isBlocked attributes { label value } }
+    ... on Error { errorCode errorMessage }
+  }
+  contactNotes(conversationId: $conversationId) {
+    __typename
+    ... on ContactNotesList { contactId items { _id value createdAt authorUser } }
+    ... on Error { errorCode errorMessage }
+  }
+}

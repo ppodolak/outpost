@@ -90,6 +90,10 @@ pub enum DeskCmd {
     },
     /// Print a conversation.
     Read { id: String },
+    /// Who the customer of a conversation is: details, fields, the team's notes.
+    Customer { id: String },
+    /// Add a note about the customer of a conversation (kept in Inbox for the team).
+    CustomerNote { id: String, text: String },
     /// Reply to the customer by email. Without TEXT the body is read from stdin.
     Reply {
         id: String,
@@ -887,6 +891,73 @@ fn waited(since: i64) -> String {
     }
 }
 
+/// The customer of a conversation, for commands that act on them.
+async fn customer_of(src: &mut Source, ticket_id: &str) -> Result<Option<Customer>> {
+    Ok(src
+        .exec(Command::LoadCustomer {
+            ticket_id: ticket_id.to_owned(),
+        })
+        .await?
+        .into_iter()
+        .find_map(|e| match e {
+            Event::CustomerLoaded { customer, .. } => customer,
+            _ => None,
+        }))
+}
+
+/// `desk customer` and `desk customer-note`: the customer, after adding a note when given one.
+async fn customer_cmd(src: &mut Source, id: &str, note: Option<String>, json: bool) -> Result<()> {
+    let cmd = match note {
+        Some(text) => {
+            let contact = customer_of(src, id)
+                .await?
+                .ok_or_else(|| Error::NotFound(format!("Inbox has no contact for `{id}`")))?;
+            Command::AddCustomerNote {
+                ticket_id: id.to_owned(),
+                contact_id: contact.id,
+                text,
+            }
+        }
+        None => Command::LoadCustomer {
+            ticket_id: id.to_owned(),
+        },
+    };
+    let c = src.exec(cmd).await?.into_iter().find_map(|e| match e {
+        Event::CustomerLoaded { customer, .. } => customer,
+        _ => None,
+    });
+    let Some(c) = c else {
+        return Err(Error::NotFound(format!("Inbox has no contact for `{id}`")));
+    };
+    if json {
+        print_json(&to_json(&c));
+        return Ok(());
+    }
+    println!(
+        "{}{}",
+        clean(&c.name),
+        if c.blocked { "  (blocked)" } else { "" }
+    );
+    for v in [&c.email, &c.phone].into_iter().flatten() {
+        println!("{v}");
+    }
+    for (label, value) in &c.attributes {
+        println!("{label}: {value}");
+    }
+    if !c.notes.is_empty() {
+        println!();
+    }
+    for n in &c.notes {
+        println!(
+            "{} · {}\n  {}",
+            user_name(src.snap(), &n.author),
+            local_time(n.at),
+            clean(&n.text)
+        );
+    }
+    Ok(())
+}
+
 pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -> Result<()> {
     // Forward and new email go through the public /v1 API (ADR-0019), not the session.
     if let DeskCmd::Forward { .. } | DeskCmd::Send { .. } = cmd {
@@ -967,6 +1038,8 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
                 }
             }
         }
+        DeskCmd::Customer { id } => customer_cmd(&mut src, &id, None, json).await?,
+        DeskCmd::CustomerNote { id, text } => customer_cmd(&mut src, &id, Some(text), json).await?,
         DeskCmd::Read { id } => {
             let mut t = find(src.snap(), &id)?;
             if t.messages.is_empty()
@@ -1466,6 +1539,8 @@ mod tests {
                 Command::Remind { .. } => Some("chat remind"),
                 Command::SetChannelNotify { .. } => Some("chat notify"),
                 Command::LoadAnalytics { .. } => Some("analytics"),
+                Command::LoadCustomer { .. } => Some("desk customer"),
+                Command::AddCustomerNote { .. } => Some("desk customer-note"),
                 Command::SetTicketStatus { .. } | Command::AssignTicket { .. } => Some("desk set"),
                 Command::BulkTicketStatus { .. } | Command::BulkAssign { .. } => {
                     Some("desk set ID ID …")

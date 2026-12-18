@@ -503,6 +503,41 @@ fn link_preview(v: &Value) -> Option<LinkPreview> {
     })
 }
 
+/// The answer to `Contact`: the customer and the team's notes about them.
+pub fn customer(data: &Value) -> Option<Customer> {
+    let c = ok(data, "contactByConversation").ok()?;
+    let notes = ok(data, "contactNotes")
+        .ok()
+        .and_then(|n| n["items"].as_array().cloned())
+        .unwrap_or_default();
+    let mut notes: Vec<CustomerNote> = notes
+        .iter()
+        .map(|n| CustomerNote {
+            author: s(&n["authorUser"]),
+            at: ts(&n["createdAt"]),
+            text: s(&n["value"]),
+        })
+        .collect();
+    notes.sort_by_key(|n| std::cmp::Reverse(n.at));
+    Some(Customer {
+        id: s(&c["_id"]),
+        name: opt(&c["displayName"])
+            .or_else(|| opt(&c["name"]))
+            .or_else(|| opt(&c["email"]))
+            .unwrap_or_else(|| "customer".into()),
+        email: opt(&c["email"]),
+        phone: opt(&c["phone"]),
+        blocked: c["isBlocked"] == true,
+        attributes: c["attributes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| Some((opt(&a["label"])?, opt(&a["value"])?)))
+            .collect(),
+        notes,
+    })
+}
+
 pub fn ticket_message(m: &Value) -> TicketMessage {
     let note = m["type"] == "Note";
     let list = |v: &Value| {
@@ -1450,6 +1485,33 @@ impl Live {
                 let mut events = self.refresh_tickets(&ticket_ids).await?;
                 events.push(Event::Notice(notice));
                 Ok(events)
+            }
+            Command::LoadCustomer { ticket_id } => {
+                let data = self
+                    .api
+                    .run::<ops::Contact>(ops::contact::Variables {
+                        conversation_id: ticket_id.clone(),
+                    })
+                    .await?;
+                Ok(vec![Event::CustomerLoaded {
+                    ticket_id,
+                    customer: customer(&data),
+                }])
+            }
+            Command::AddCustomerNote {
+                ticket_id,
+                contact_id,
+                text,
+            } => {
+                let data = self
+                    .api
+                    .run::<ops::AddContactNote>(ops::add_contact_note::Variables {
+                        contact_id,
+                        value: text,
+                    })
+                    .await?;
+                ok(&data, "addContactNote")?;
+                Box::pin(self.handle(Command::LoadCustomer { ticket_id })).await
             }
             Command::LoadAnalytics { days } => {
                 let now = jiff::Timestamp::now();

@@ -1293,6 +1293,15 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     let Some(t) = app.selected_ticket() else {
         return;
     };
+    // `I`: the customer beside the thread, when there is room.
+    let detail_area = if app.customer_panel && detail_area.width >= 70 {
+        let [thread, customer] =
+            Layout::horizontal([Constraint::Min(30), Constraint::Length(38)]).areas(detail_area);
+        draw_customer(f, app, &t.id, customer);
+        thread
+    } else {
+        detail_area
+    };
     let block = panel(
         Line::from(Span::styled(
             format!(
@@ -1370,6 +1379,68 @@ fn draw_desk(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
                 height: 1,
             };
             media.clickable.push((rect, super::media::Click::Url(url)));
+        }
+    }
+    f.render_widget(Paragraph::new(lines), inner);
+}
+
+/// The customer panel: who they are, Inbox's fields about them, the team's notes.
+fn draw_customer(f: &mut Frame, app: &App, ticket_id: &str, area: Rect) {
+    let block = panel(
+        Line::from(Span::styled(" Customer · I hides ", dim())),
+        false,
+    );
+    let inner = block.inner(area);
+    f.render_widget(block, area);
+    let w = inner.width as usize;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    match app.customers.get(ticket_id) {
+        None => lines.push(Line::styled("loading…", dim())),
+        Some(None) => lines.push(Line::styled(
+            "Inbox has no contact for this conversation.",
+            dim(),
+        )),
+        Some(Some(c)) => {
+            lines.push(Line::styled(truncate(&clean(&c.name), w), bold()));
+            if c.blocked {
+                lines.push(Line::styled(
+                    "blocked: their messages go to Spam",
+                    fg(Color::Red),
+                ));
+            }
+            for v in [&c.email, &c.phone].into_iter().flatten() {
+                lines.push(Line::raw(truncate(v, w)));
+            }
+            if !c.attributes.is_empty() {
+                lines.push(Line::raw(""));
+                let label_w = c
+                    .attributes
+                    .iter()
+                    .map(|(l, _)| l.width())
+                    .max()
+                    .unwrap_or(0)
+                    .min(w / 2);
+                for (label, value) in &c.attributes {
+                    lines.push(Line::from(vec![
+                        Span::styled(pad(&truncate(label, label_w), label_w + 1), dim()),
+                        Span::raw(truncate(value, w.saturating_sub(label_w + 1))),
+                    ]));
+                }
+            }
+            lines.push(Line::raw(""));
+            lines.push(Line::styled(
+                format!("Notes ({}) · :cnote text adds one", c.notes.len()),
+                dim(),
+            ));
+            for n in &c.notes {
+                lines.push(Line::from(vec![
+                    Span::styled(app.user_name(&n.author).to_owned(), author_style(&n.author)),
+                    Span::styled(format!(" · {}", day_label(n.at)), dim()),
+                ]));
+                for l in wrap(&clean(&n.text), w) {
+                    lines.push(Line::raw(l));
+                }
+            }
         }
     }
     f.render_widget(Paragraph::new(lines), inner);

@@ -1,0 +1,7 @@
+mutation AddContactNote($contactId: String!, $value: String!) {
+  addContactNote(contactId: $contactId, value: $value) {
+    __typename
+    ... on AddContactNote { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

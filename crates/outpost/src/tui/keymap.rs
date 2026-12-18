@@ -46,6 +46,8 @@ pub enum Action {
     OpenUrl(String),
     /// Desk: the next of all / mine / unassigned / snoozed.
     NextDeskView,
+    /// Desk: show or hide the customer beside the ticket.
+    ToggleCustomer,
     SetDeskView(DeskView),
     /// `g v`: the conversation in Inbox's web app, to start or join its call.
     JoinCall,
@@ -169,6 +171,11 @@ static ACTIONS: &[(&str, Action, &str)] = &[
         Action::NextDeskView,
         "Desk: all / mine / unassigned / snoozed",
     ),
+    (
+        "customer-panel",
+        Action::ToggleCustomer,
+        "Desk: show or hide the customer",
+    ),
     ("next-tab", Action::NextTab, "next tab"),
     ("prev-tab", Action::PrevTab, "previous tab"),
     ("next-unread", Action::NextUnread, "next unread"),
@@ -261,6 +268,7 @@ static DEFAULTS: &[(&str, &str)] = &[
     ("R", "desk-reply-all"),
     ("F", "desk-forward"),
     ("v", "desk-view"),
+    ("I", "customer-panel"),
     ("N", "desk-new"),
     ("t", "ticket-tags"),
     ("c", "ticket-close"),

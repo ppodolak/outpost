@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Customer panel in Desk: `I` shows the customer beside the ticket: name,
+  email, phone, Inbox's custom fields, whether they're blocked, and the team's
+  notes about them. `:cnote <text>` adds a note. From scripts: `outpost desk
+  customer <id>` and `outpost desk customer-note <id> <text>`.
+
 ## 0.6.8 — 2026-12-18
 
 - Release builds for Intel Macs are made on Apple Silicon (GitHub's Intel

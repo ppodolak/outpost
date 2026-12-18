@@ -562,6 +562,39 @@ pub async fn run(
     }
 }
 
+/// The demo's customer behind a ticket: details made up from its address.
+pub fn sample_customer(state: &Snapshot, ticket_id: &str) -> Option<Customer> {
+    let t = state.tickets.iter().find(|t| t.id == ticket_id)?;
+    let email = t.customer.contains('@').then(|| t.customer.clone());
+    let name = email
+        .as_deref()
+        .and_then(|e| e.split('@').next())
+        .map(|n| {
+            let mut c = n.chars();
+            c.next()
+                .map(|f| f.to_uppercase().chain(c).collect())
+                .unwrap_or_default()
+        })
+        .unwrap_or_else(|| t.customer.clone());
+    Some(Customer {
+        id: format!("contact-{ticket_id}"),
+        name,
+        email,
+        phone: None,
+        blocked: false,
+        attributes: vec![
+            ("Plan".into(), "Pro, yearly".into()),
+            ("Country".into(), "Germany".into()),
+            ("Customer since".into(), "2023-04".into()),
+        ],
+        notes: vec![CustomerNote {
+            author: "anna".into(),
+            at: now() - 6 * 86_400,
+            text: "Reseller for two agencies; billing questions go to their finance team.".into(),
+        }],
+    })
+}
+
 /// Applies one command to the demo state and returns the events a server would push.
 pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String) -> Vec<Event> {
     match cmd {
@@ -740,6 +773,29 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
         // Forwarding goes out through the public API; the demo has nothing to show for it.
         Command::DeskForward { .. } | Command::DeskSend { .. } => vec![],
         Command::LoadAnalytics { days } => vec![Event::AnalyticsLoaded(sample_analytics(days))],
+        Command::LoadCustomer { ticket_id } => vec![Event::CustomerLoaded {
+            customer: sample_customer(state, &ticket_id),
+            ticket_id,
+        }],
+        Command::AddCustomerNote {
+            ticket_id, text, ..
+        } => {
+            let mut customer = sample_customer(state, &ticket_id);
+            if let Some(c) = customer.as_mut() {
+                c.notes.insert(
+                    0,
+                    CustomerNote {
+                        author: state.me.clone(),
+                        at: now(),
+                        text,
+                    },
+                );
+            }
+            vec![Event::CustomerLoaded {
+                ticket_id,
+                customer,
+            }]
+        }
         Command::SetChannelNotify { channel_id, level } => {
             if let Some(c) = state.channels.iter_mut().find(|c| c.id == channel_id) {
                 c.muted = level.is_none();

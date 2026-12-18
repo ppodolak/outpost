@@ -240,6 +240,28 @@ pub fn parse_when(input: &str, now: i64) -> Option<i64> {
     )
 }
 
+/// The person behind a help desk conversation, as Inbox keeps them.
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct Customer {
+    pub id: Id,
+    pub name: String,
+    pub email: Option<String>,
+    pub phone: Option<String>,
+    /// On Inbox's blocklist: their messages go to Spam.
+    pub blocked: bool,
+    /// Custom fields: label and value.
+    pub attributes: Vec<(String, String)>,
+    /// The team's notes about them, newest first.
+    pub notes: Vec<CustomerNote>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct CustomerNote {
+    pub author: Id,
+    pub at: i64,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TicketStatus {
@@ -442,6 +464,11 @@ pub enum Event {
     ActivityAdded(Activity),
     /// The organisation's own emoji names changed.
     CustomEmojiUpdated(Vec<String>),
+    /// The customer behind a ticket (`None`: Inbox has no contact for it).
+    CustomerLoaded {
+        ticket_id: Id,
+        customer: Option<Customer>,
+    },
     /// A call started, changed or ended in a conversation.
     CallChanged {
         channel_id: Id,
@@ -551,6 +578,16 @@ pub enum Command {
         recipients: crate::compose::Recipients,
     },
     /// Inbox's Analytics reports for the last `days` days.
+    /// The customer behind a help desk conversation; answered with `CustomerLoaded`.
+    LoadCustomer {
+        ticket_id: Id,
+    },
+    /// A note about a customer, kept in Inbox for the team.
+    AddCustomerNote {
+        ticket_id: Id,
+        contact_id: Id,
+        text: String,
+    },
     LoadAnalytics {
         days: u32,
     },
