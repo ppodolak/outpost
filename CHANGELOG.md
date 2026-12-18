@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.9 — 2026-12-18
 
 - Customer panel in Desk: `I` shows the customer beside the ticket: name,
   email, phone, Inbox's custom fields, whether they're blocked, and the team's
