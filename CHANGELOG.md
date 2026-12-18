@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.8 — 2026-12-18
+
+- Release builds for Intel Macs are made on Apple Silicon (GitHub's Intel
+  macOS machines stopped being available); CI tests on macOS 15.
 
 - Fixed: pictures left stray pixels behind (a line beside an image in Warp)
   after scrolling. When a picture moves or leaves the screen, outpost now
@@ -8,7 +11,10 @@
 - Thumbnails and avatars are shrunk with a smoothing filter, so text in
   screenshots stays readable instead of breaking into noise.
 
-## 0.6.7 — 2026-12-16
+## 0.6.7 — never published
+
+Tagged, but its release build could not get an Intel Mac; these changes ship
+in 0.6.8.
 
 - Desk views: `v` in Desk switches the list between all, mine, unassigned and
   snoozed tickets; the palette (`ctrl-k`) has a view per tag and per inbox
