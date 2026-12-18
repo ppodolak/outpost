@@ -264,6 +264,8 @@ pub struct App {
     /// by ticket (`None`: Inbox has no contact for it).
     pub customer_panel: bool,
     pub customers: std::collections::HashMap<Id, Option<Customer>>,
+    /// Saved Desk replies from the config: name → text.
+    pub replies: BTreeMap<String, String>,
     pub profile: String,
     /// Set by `:profile <name>`: the run loop restarts outpost on that profile.
     pub switch_to: Option<String>,
@@ -353,6 +355,7 @@ impl App {
             desk_view: DeskView::All,
             customer_panel: false,
             customers: std::collections::HashMap::new(),
+            replies: BTreeMap::new(),
             profile: String::new(),
             switch_to: None,
             requested: std::collections::HashSet::new(),
@@ -758,6 +761,20 @@ impl App {
                 hint: "tickets".into(),
                 action: Action::SetDeskView(v),
             });
+        }
+        items.push(PaletteItem {
+            label: "Mark everything read".into(),
+            hint: ":read all".into(),
+            action: Action::ReadAll,
+        });
+        if self.tab == Tab::Desk {
+            for name in self.replies.keys() {
+                items.push(PaletteItem {
+                    label: format!("Saved reply: {name}"),
+                    hint: ":reply".into(),
+                    action: Action::SavedReply(name.clone()),
+                });
+            }
         }
         for (name, query) in &self.searches {
             items.push(PaletteItem {
@@ -1504,6 +1521,7 @@ impl App {
             (Some("remind"), arg) => return self.remind(arg),
             (Some("notify"), arg) => return self.set_notify(arg),
             (Some("snooze"), arg) => return self.snooze(arg),
+            (Some("read"), Some("all")) => return self.read_all(),
             (Some("read"), _) => {
                 let cmds = self.mark_channel_read_now();
                 if cmds.is_empty() {
@@ -1538,6 +1556,8 @@ impl App {
                 return self.ask_ai(question);
             }
             (Some("ai"), None) => return self.apply(Action::AskAi),
+            (Some("reply"), Some(name)) => return self.saved_reply(name),
+            (Some("reply"), None) => return self.saved_reply(""),
             (Some("cnote"), Some(_)) => {
                 let text = line
                     .split_once(char::is_whitespace)
@@ -1814,9 +1834,15 @@ impl App {
             Action::ReplyInThread if self.tab == Tab::Analytics => {
                 return self.next_analytics_range();
             }
-            Action::ReplyInThread if self.tab == Tab::Desk => return self.desk_write(false, false),
-            Action::DeskReplyAll if self.tab == Tab::Desk => return self.desk_write(false, true),
-            Action::DeskNote if self.tab == Tab::Desk => return self.desk_write(true, false),
+            Action::ReplyInThread if self.tab == Tab::Desk => {
+                return self.desk_write(false, false, "");
+            }
+            Action::DeskReplyAll if self.tab == Tab::Desk => {
+                return self.desk_write(false, true, "");
+            }
+            Action::DeskNote if self.tab == Tab::Desk => return self.desk_write(true, false, ""),
+            Action::SavedReply(name) => return self.saved_reply(&name),
+            Action::ReadAll => return self.read_all(),
             Action::DeskForward if self.tab == Tab::Desk => return self.desk_forward(),
             Action::DeskNew if self.tab == Tab::Desk => return self.desk_new(),
             Action::DeskNote | Action::DeskReplyAll | Action::DeskForward | Action::DeskNew => {}
@@ -2216,6 +2242,38 @@ impl App {
     }
 
     /// `:read`: marks the open channel read whatever the setting.
+    /// `:read all`: every conversation and the whole Activity list marked read.
+    fn read_all(&mut self) -> Vec<Command> {
+        let mut cmds = Vec::new();
+        for c in self
+            .data
+            .channels
+            .iter_mut()
+            .filter(|c| c.unread > 0 || c.mentions > 0)
+        {
+            c.unread = 0;
+            c.mentions = 0;
+            cmds.push(Command::MarkRead {
+                channel_id: c.id.clone(),
+            });
+        }
+        let activity = self.data.activity.iter().filter(|a| !a.read).count();
+        for a in &mut self.data.activity {
+            a.read = true;
+        }
+        let n = cmds.len();
+        let text = match (n, activity) {
+            (0, 0) => "nothing unread".to_owned(),
+            _ => format!(
+                "marked {n} conversation{} and {activity} activity item{} read",
+                if n == 1 { "" } else { "s" },
+                if activity == 1 { "" } else { "s" }
+            ),
+        };
+        self.say(text);
+        cmds
+    }
+
     fn mark_channel_read_now(&mut self) -> Vec<Command> {
         let Some(c) = self.data.channels.get_mut(self.channel) else {
             return vec![];
@@ -2321,7 +2379,27 @@ impl App {
         }
     }
 
-    fn desk_write(&mut self, note: bool, all: bool) -> Vec<Command> {
+    /// `:reply <name>`: a reply to the selected ticket, starting from a saved reply.
+    fn saved_reply(&mut self, name: &str) -> Vec<Command> {
+        let Some(text) = self.replies.get(name).cloned() else {
+            let names: Vec<&str> = self.replies.keys().map(String::as_str).collect();
+            return self.say(if names.is_empty() {
+                "no saved replies: add them under [replies] in the config".into()
+            } else {
+                format!("no saved reply `{name}`; there are: {}", names.join(", "))
+            });
+        };
+        let Some(t) = self.selected_ticket() else {
+            return self.say("select a ticket first (Desk)".into());
+        };
+        let customer = match self.customers.get(&t.id) {
+            Some(Some(c)) => c.name.clone(),
+            _ => t.customer.clone(),
+        };
+        self.desk_write(false, false, &text.replace("{customer}", &customer))
+    }
+
+    fn desk_write(&mut self, note: bool, all: bool, body: &str) -> Vec<Command> {
         let Some(t) = self.selected_ticket().cloned() else {
             return vec![];
         };
@@ -2350,9 +2428,10 @@ impl App {
             .filter(|d| !d.trim().is_empty())
             .cloned();
         self.composer = match (draft, note || !email) {
-            (Some(d), _) => d,
-            (None, true) => String::new(),
-            (None, false) => outpost_core::compose::header_template(&defaults, ""),
+            (Some(d), _) if body.is_empty() => d,
+            (Some(d), _) => format!("{}\n\n{body}", d.trim_end()),
+            (None, true) => body.to_owned(),
+            (None, false) => outpost_core::compose::header_template(&defaults, body),
         };
         self.desk_compose = Some(compose);
         self.editor_request = true;
@@ -3209,6 +3288,71 @@ mod tests {
             matches!(&cmds[..], [Command::DeskReply { ticket_id, text, note: false, recipients: None, .. }]
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
             "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn read_all_clears_every_unread() {
+        let mut a = app();
+        let unread: Vec<Id> = a
+            .data
+            .channels
+            .iter()
+            .filter(|c| c.unread > 0 || c.mentions > 0)
+            .map(|c| c.id.clone())
+            .collect();
+        assert!(!unread.is_empty(), "the demo has unread channels");
+        typed(&mut a, ":read all");
+        let cmds = a.on_key(KeyEvent::from(KeyCode::Enter));
+        let marked: Vec<&Id> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                Command::MarkRead { channel_id } => Some(channel_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(marked.len(), unread.len(), "{cmds:?}");
+        assert!(
+            a.data
+                .channels
+                .iter()
+                .all(|c| c.unread == 0 && c.mentions == 0)
+        );
+        assert!(a.data.activity.iter().all(|x| x.read));
+        assert_eq!(a.unread_counts().0, 0);
+    }
+
+    #[test]
+    fn saved_replies_fill_the_reply() {
+        let mut a = app();
+        a.replies.insert(
+            "vat".into(),
+            "Hi {customer}, we reissued the invoice.".into(),
+        );
+        typed(&mut a, "3");
+        let t = a.selected_ticket().unwrap().clone();
+        typed(&mut a, ":reply vat");
+        a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(a.editor_request, "the reply opens in the editor");
+        assert!(
+            a.composer
+                .contains(&format!("Hi {}, we reissued the invoice.", t.customer)),
+            "{}",
+            a.composer
+        );
+        // An unknown name lists the ones there are.
+        a.editor_request = false;
+        a.composer.clear();
+        a.desk_compose = None;
+        a.drafts.clear();
+        typed(&mut a, ":reply nope");
+        a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(!a.editor_request);
+        assert!(a.flash.as_ref().unwrap().0.contains("there are: vat"));
+        assert!(
+            a.palette_items()
+                .iter()
+                .any(|i| i.label == "Saved reply: vat")
         );
     }
 

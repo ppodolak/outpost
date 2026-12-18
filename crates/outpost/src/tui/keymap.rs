@@ -48,6 +48,10 @@ pub enum Action {
     NextDeskView,
     /// Desk: show or hide the customer beside the ticket.
     ToggleCustomer,
+    /// Desk: reply with a saved reply.
+    SavedReply(String),
+    /// Every conversation and Activity item marked read.
+    ReadAll,
     SetDeskView(DeskView),
     /// `g v`: the conversation in Inbox's web app, to start or join its call.
     JoinCall,

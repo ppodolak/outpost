@@ -6,6 +6,12 @@
   email, phone, Inbox's custom fields, whether they're blocked, and the team's
   notes about them. `:cnote <text>` adds a note. From scripts: `outpost desk
   customer <id>` and `outpost desk customer-note <id> <text>`.
+- Saved replies in Desk: put them under `[replies]` in the config
+  (`refund = "Hi {customer}, …"`); `:reply refund` or "Saved reply: refund" in
+  `ctrl-k` opens the reply with that text, `{customer}` filled in.
+- Catch up: `:read all` (or "Mark everything read" in `ctrl-k`) marks every
+  conversation and the whole Activity list read, in Inbox too, including
+  channels not opened yet.
 
 ## 0.6.8 — 2026-12-18
 

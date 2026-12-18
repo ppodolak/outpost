@@ -1642,12 +1642,23 @@ impl Live {
                 Ok(vec![Event::MessageUpdated(m.clone())])
             }
             Command::MarkRead { channel_id } => {
-                let last = self
+                let mut last = self
                     .state
                     .messages
                     .get(&channel_id)
                     .and_then(|l| l.iter().rev().find(|m| m.thread_root.is_none()))
                     .map(|m| m.id.clone());
+                // Not opened yet (`:read all`): Inbox needs the newest message's id.
+                if last.is_none() {
+                    last = self
+                        .history(&channel_id, None)
+                        .await?
+                        .iter()
+                        // Top level: no thread, or the root of one (its own id).
+                        .filter(|m| opt(&m["threadId"]).is_none_or(|t| t == s(&m["_id"])))
+                        .max_by_key(|m| ts(&m["createdAt"]))
+                        .map(|m| s(&m["_id"]));
+                }
                 if let Some(last) = last {
                     let data = self
                         .api

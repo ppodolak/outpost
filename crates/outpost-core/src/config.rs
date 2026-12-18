@@ -37,6 +37,9 @@ pub struct Config {
     /// `[searches]`: saved searches, `name = "query"`, offered in the palette.
     #[serde(default)]
     pub searches: BTreeMap<String, String>,
+    /// Saved Desk replies: name → text (`{customer}` becomes their name).
+    #[serde(default)]
+    pub replies: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]

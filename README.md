@@ -180,6 +180,8 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 | `g v` | start or join the conversation's call, in Inbox's web app |
 | `v` (Desk) | all / mine / unassigned / snoozed tickets; per tag or inbox from `ctrl-k` |
 | `I` (Desk) | the customer: details, fields, notes; `:cnote <text>` adds a note |
+| `:reply <name>` | a Desk reply starting from a saved reply |
+| `:read all` | mark every conversation and Activity item read |
 | `j` `k` · `h` `l` · `tab` | move, switch panes |
 | `enter` | open a channel or thread, jump from Activity |
 | `]u` | next unread conversation |
@@ -296,6 +298,9 @@ channels = ["#backend", "#incidents", "@Anna"]
 
 [searches]                  # saved searches, in the palette
 "failed deploys" = "deploy failed"
+
+[replies]                   # saved Desk replies: :reply <name>, or the palette
+refund = "Hi {customer}, the refund is on its way; it takes 3–5 working days."
 ```
 
 **Themes** remap the terminal's eight colours. Put your own in
