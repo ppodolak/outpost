@@ -84,7 +84,7 @@ pub fn kinds(e: &Event, snap: &Snapshot) -> Vec<&'static str> {
             k
         }
         Event::Typing { .. } => vec!["typing"],
-        Event::PresenceChanged { .. } => vec!["presence"],
+        Event::PresenceChanged { .. } | Event::StatusChanged { .. } => vec!["presence"],
         Event::ChannelsUpdated(_) => vec!["channels.updated"],
         Event::Resynced(_) => vec!["_resync"],
         // History pages and search answers are replies to the UI, not events.
@@ -120,6 +120,9 @@ pub fn envelope(e: &Event, kinds: &[&str]) -> Option<Value> {
         } => json!({ "channel_id": channel_id, "thread_root": thread_root, "user_id": user_id }),
         Event::PresenceChanged { user_id, presence } => {
             json!({ "user_id": user_id, "presence": presence })
+        }
+        Event::StatusChanged { user_id, status } => {
+            json!({ "user_id": user_id, "custom_status": status })
         }
         Event::ChannelsUpdated(c) => json!({ "channels": crate::cli::to_json(c) }),
         Event::ActivityAdded(a) => json!({ "activity": crate::cli::to_json(a) }),

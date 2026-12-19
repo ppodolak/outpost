@@ -407,3 +407,21 @@ pub struct Contact;
     variables_derives = "Debug, Clone"
 )]
 pub struct AddContactNote;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/SetCustomStatus.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct SetCustomStatus;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/ClearCustomStatus.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct ClearCustomStatus;

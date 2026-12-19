@@ -1,0 +1,7 @@
+mutation SetCustomStatus($status: CustomStatusInput!) {
+  setCustomStatus(status: $status) {
+    __typename
+    ... on TeamChatStatus { userId customStatus { emoji text } }
+    ... on Error { errorCode errorMessage }
+  }
+}

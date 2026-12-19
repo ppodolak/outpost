@@ -16,6 +16,7 @@ fn user(id: &str, name: &str, presence: Presence) -> (Id, User) {
             name: name.into(),
             presence,
             avatar: None,
+            status: None,
         },
     )
 }
@@ -79,6 +80,20 @@ pub fn snapshot(now: i64) -> Snapshot {
         user("bot", "deploy-bot", Presence::Online),
     ]
     .into_iter()
+    .map(|(id, mut u)| {
+        u.status = match id.as_str() {
+            "anna" => Some(CustomStatus {
+                emoji: "🎧".into(),
+                text: Some("Focusing until 15:00".into()),
+            }),
+            "piotr" => Some(CustomStatus {
+                emoji: "🌴".into(),
+                text: Some("On holiday".into()),
+            }),
+            _ => None,
+        };
+        (id, u)
+    })
     .collect();
 
     let channels = vec![
@@ -687,6 +702,25 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
         }
         Command::AssignTicket { ticket_id, user_id } => {
             update_ticket(state, &ticket_id, |t| t.assignee = Some(user_id))
+        }
+        Command::SetCustomStatus { emoji, text, .. } => {
+            let status = Some(CustomStatus { emoji, text });
+            if let Some(u) = state.users.get_mut(&state.me) {
+                u.status = status.clone();
+            }
+            vec![Event::StatusChanged {
+                user_id: state.me.clone(),
+                status,
+            }]
+        }
+        Command::ClearCustomStatus => {
+            if let Some(u) = state.users.get_mut(&state.me) {
+                u.status = None;
+            }
+            vec![Event::StatusChanged {
+                user_id: state.me.clone(),
+                status: None,
+            }]
         }
         Command::SetPresence(presence) => {
             let me = state.me.clone();

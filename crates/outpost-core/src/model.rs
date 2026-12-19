@@ -24,6 +24,25 @@ pub struct User {
     /// Where Inbox serves the profile picture.
     #[serde(default)]
     pub avatar: Option<String>,
+    /// What they say they're up to: "🏖 On holiday".
+    #[serde(default)]
+    pub status: Option<CustomStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomStatus {
+    pub emoji: String,
+    pub text: Option<String>,
+}
+
+impl CustomStatus {
+    /// "🏖 On holiday", or just the emoji.
+    pub fn line(&self) -> String {
+        match self.text.as_deref().filter(|t| !t.is_empty()) {
+            Some(t) => format!("{} {t}", self.emoji),
+            None => self.emoji.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -464,6 +483,11 @@ pub enum Event {
     ActivityAdded(Activity),
     /// The organisation's own emoji names changed.
     CustomEmojiUpdated(Vec<String>),
+    /// Someone set or cleared their custom status.
+    StatusChanged {
+        user_id: Id,
+        status: Option<CustomStatus>,
+    },
     /// The customer behind a ticket (`None`: Inbox has no contact for it).
     CustomerLoaded {
         ticket_id: Id,
@@ -588,6 +612,14 @@ pub enum Command {
         contact_id: Id,
         text: String,
     },
+    /// Your custom status: an emoji, optional text, and when it clears
+    /// (`never`, `30m`, `1h`, `2h`, `today`, `week`).
+    SetCustomStatus {
+        emoji: String,
+        text: Option<String>,
+        clear_after: String,
+    },
+    ClearCustomStatus,
     LoadAnalytics {
         days: u32,
     },

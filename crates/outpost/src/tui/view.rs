@@ -589,14 +589,33 @@ fn draw_sidebar(f: &mut Frame, app: &App, area: Rect) {
             };
             let name_w = w.saturating_sub(2 + prefix.width() + count.width() + call.width());
             let name_style = if c.unread > 0 { bold() } else { Style::new() };
-            let mut line = Line::from(vec![
+            // A DM: the person's custom status after the name, as much as fits.
+            let status = c
+                .peer
+                .as_ref()
+                .and_then(|p| app.data.users.get(p))
+                .and_then(|u| u.status.as_ref())
+                .map(|s| s.line());
+            let name_cell = match status {
+                Some(st) if c.name.width() + 2 < name_w => {
+                    let room = name_w - c.name.width() - 1;
+                    vec![
+                        Span::styled(c.name.clone(), name_style),
+                        Span::raw(" "),
+                        Span::styled(pad(&truncate(&st, room), room), dim()),
+                    ]
+                }
+                _ => vec![Span::styled(pad(&c.name, name_w), name_style)],
+            };
+            let mut spans = vec![
                 Span::raw(" "),
                 Span::styled(prefix, prefix_style),
                 Span::raw(" "),
-                Span::styled(pad(&c.name, name_w), name_style),
-                call,
-                count,
-            ]);
+            ];
+            spans.extend(name_cell);
+            spans.push(call);
+            spans.push(count);
+            let mut line = Line::from(spans);
             if i == app.channel {
                 selected_line = lines.len();
                 let style = if app.focus == Focus::Sidebar {
@@ -1027,6 +1046,14 @@ fn draw_channel(f: &mut Frame, app: &App, area: Rect, media: &mut Media) {
     };
     let focused = app.focus == Focus::Messages;
     let mut title = vec![Span::styled(title, bold())];
+    if let Some(st) = c
+        .peer
+        .as_ref()
+        .and_then(|p| app.data.users.get(p))
+        .and_then(|u| u.status.as_ref())
+    {
+        title.push(Span::styled(format!("{} ", st.line()), dim()));
+    }
     if let Some(people) = app.calls.get(&c.id) {
         title.push(Span::styled(
             format!("📹 call in progress · {} in it · g v joins ", people.len()),
@@ -1981,6 +2008,7 @@ mod render_tests {
                 name: "Piotr Nowak".into(),
                 presence: Presence::Dnd,
                 avatar: None,
+                status: None,
             },
         );
         app.apply(Action::GoTab(Tab::Chat));

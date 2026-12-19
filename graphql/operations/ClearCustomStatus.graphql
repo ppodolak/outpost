@@ -1,0 +1,7 @@
+mutation ClearCustomStatus {
+  clearCustomStatus {
+    __typename
+    ... on TeamChatStatus { userId }
+    ... on Error { errorCode errorMessage }
+  }
+}

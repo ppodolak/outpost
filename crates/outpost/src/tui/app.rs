@@ -1493,14 +1493,24 @@ impl App {
         let mut words = line.split_whitespace();
         match (words.next(), words.next()) {
             (Some("q" | "q!" | "quit" | "qa"), _) => self.quit = true,
-            (Some("status"), Some(s)) => {
+            // `:status away` sets availability; anything else is a custom status.
+            (Some("status"), Some(s))
+                if line.split_whitespace().count() == 2
+                    && ["online", "away", "dnd"].contains(&s) =>
+            {
                 let p = match s {
                     "online" => Presence::Online,
                     "away" => Presence::Away,
-                    "dnd" => Presence::Dnd,
-                    _ => return self.say(format!("unknown status `{s}` (online, away, dnd)")),
+                    _ => Presence::Dnd,
                 };
                 return self.apply(Action::SetPresence(p));
+            }
+            (Some("status"), Some(_)) => {
+                let rest = line
+                    .split_once(char::is_whitespace)
+                    .map(|(_, r)| r.trim())
+                    .unwrap_or("");
+                return self.custom_status(rest);
             }
             (Some("help" | "h"), _) => self.mode = Mode::Help,
             (Some("attach" | "a"), Some(_)) => {
@@ -2242,6 +2252,48 @@ impl App {
     }
 
     /// `:read`: marks the open channel read whatever the setting.
+    /// `:status 🏖 On holiday for week`, `:status clear`. The first word is the
+    /// emoji when it isn't a plain word (else 💬); a trailing `for 30m|1h|2h|
+    /// today|week` sets when it clears.
+    fn custom_status(&mut self, rest: &str) -> Vec<Command> {
+        if rest == "clear" {
+            self.say("clearing your status…".into());
+            return vec![Command::ClearCustomStatus];
+        }
+        let mut words: Vec<&str> = rest.split_whitespace().collect();
+        let mut clear_after = "never".to_owned();
+        if words.len() >= 2 && words[words.len() - 2] == "for" {
+            let when = words[words.len() - 1];
+            if ["30m", "1h", "2h", "today", "week"].contains(&when) {
+                clear_after = when.to_owned();
+                words.truncate(words.len() - 2);
+            }
+        }
+        let emoji = match words.first() {
+            Some(w) if !w.chars().any(|c| c.is_alphanumeric()) => words.remove(0).to_owned(),
+            _ => "💬".to_owned(),
+        };
+        let text = (!words.is_empty()).then(|| words.join(" "));
+        let shown = CustomStatus {
+            emoji: emoji.clone(),
+            text: text.clone(),
+        }
+        .line();
+        self.say(format!(
+            "status: {shown}{}",
+            if clear_after == "never" {
+                String::new()
+            } else {
+                format!(" · clears after {clear_after}")
+            }
+        ));
+        vec![Command::SetCustomStatus {
+            emoji,
+            text,
+            clear_after,
+        }]
+    }
+
     /// `:read all`: every conversation and the whole Activity list marked read.
     fn read_all(&mut self) -> Vec<Command> {
         let mut cmds = Vec::new();
@@ -2798,6 +2850,11 @@ impl App {
                 }
             }
             Event::Notice(text) => self.flash = Some((text, Instant::now())),
+            Event::StatusChanged { user_id, status } => {
+                if let Some(u) = self.data.users.get_mut(&user_id) {
+                    u.status = status;
+                }
+            }
             Event::CustomerLoaded {
                 ticket_id,
                 customer,
@@ -3288,6 +3345,42 @@ mod tests {
             matches!(&cmds[..], [Command::DeskReply { ticket_id, text, note: false, recipients: None, .. }]
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
             "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn custom_status_command_and_list() {
+        let mut a = app();
+        typed(&mut a, ":status 🏖 On holiday for week");
+        let cmds = a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(
+            matches!(&cmds[..], [Command::SetCustomStatus { emoji, text: Some(t), clear_after }]
+            if emoji == "🏖" && t == "On holiday" && clear_after == "week"),
+            "{cmds:?}"
+        );
+        typed(&mut a, ":status lunch");
+        let cmds = a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(
+            matches!(&cmds[..], [Command::SetCustomStatus { emoji, text: Some(t), clear_after }]
+            if emoji == "💬" && t == "lunch" && clear_after == "never"),
+            "{cmds:?}"
+        );
+        typed(&mut a, ":status clear");
+        assert!(matches!(
+            &a.on_key(KeyEvent::from(KeyCode::Enter))[..],
+            [Command::ClearCustomStatus]
+        ));
+        // Someone else's status arrives live.
+        a.on_event(Event::StatusChanged {
+            user_id: "anna".into(),
+            status: Some(CustomStatus {
+                emoji: "🤒".into(),
+                text: Some("Sick".into()),
+            }),
+        });
+        assert_eq!(
+            a.data.users["anna"].status.as_ref().unwrap().line(),
+            "🤒 Sick"
         );
     }
 

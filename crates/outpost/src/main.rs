@@ -123,6 +123,16 @@ enum Cmd {
 enum StatusCmd {
     /// Change your availability.
     Set { state: String },
+    /// Set your custom status: `status custom 🏖 On holiday --for week`.
+    Custom {
+        emoji: String,
+        text: Vec<String>,
+        /// When it clears: 30m, 1h, 2h, today, week (default: never).
+        #[arg(long = "for", default_value = "never")]
+        clear_after: String,
+    },
+    /// Remove your custom status.
+    ClearCustom,
 }
 
 #[derive(Subcommand)]
@@ -273,10 +283,19 @@ async fn run(cli: Cli) -> Result<()> {
             .await
         }
         Cmd::Watch { types, .. } => cli::watch(types, demo, profile).await,
-        Cmd::Status { cmd } => {
-            let set = cmd.map(|StatusCmd::Set { state }| state);
-            cli::status(set, demo, profile, json).await
-        }
+        Cmd::Status { cmd } => match cmd {
+            Some(StatusCmd::Custom {
+                emoji,
+                text,
+                clear_after,
+            }) => {
+                let text = (!text.is_empty()).then(|| text.join(" "));
+                cli::custom_status(Some((emoji, text, clear_after)), demo, profile, json).await
+            }
+            Some(StatusCmd::ClearCustom) => cli::custom_status(None, demo, profile, json).await,
+            Some(StatusCmd::Set { state }) => cli::status(Some(state), demo, profile, json).await,
+            None => cli::status(None, demo, profile, json).await,
+        },
         Cmd::Search { query, desk } => cli::search(query, desk, demo, profile, json).await,
         Cmd::Analytics { days } => cli::analytics(days, demo, profile, json).await,
         Cmd::Login {

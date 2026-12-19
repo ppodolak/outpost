@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Custom status: people's status ("🌴 On holiday") shows after their name in
+  the conversation list and in the DM's title, and updates live. Set yours
+  with `:status 🏖 On holiday for week` (for 30m, 1h, 2h, today, week; never
+  by default), clear it with `:status clear`; `:status away|dnd|online` still
+  sets availability. From scripts: `outpost status custom 🏖 On holiday --for
+  week` and `outpost status clear-custom`.
+
 ## 0.6.9 — 2026-12-18
 
 - Customer panel in Desk: `I` shows the customer beside the ticket: name,

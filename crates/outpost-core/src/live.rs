@@ -503,6 +503,14 @@ fn link_preview(v: &Value) -> Option<LinkPreview> {
     })
 }
 
+/// A custom status from Inbox (`null` or no emoji: none).
+pub fn custom_status(v: &Value) -> Option<CustomStatus> {
+    Some(CustomStatus {
+        emoji: opt(&v["emoji"])?,
+        text: opt(&v["text"]),
+    })
+}
+
 /// The answer to `Contact`: the customer and the team's notes about them.
 pub fn customer(data: &Value) -> Option<Customer> {
     let c = ok(data, "contactByConversation").ok()?;
@@ -793,6 +801,13 @@ pub fn decode(
                 })
                 .collect()
         }
+        "TeamChatStatusChanged" => {
+            let p = arg(0);
+            vec![Decoded::Event(Event::StatusChanged {
+                user_id: s(&p["userId"]),
+                status: custom_status(&p["customStatus"]),
+            })]
+        }
         "PresenceChanged" => {
             let p = arg(0);
             vec![Decoded::Event(Event::PresenceChanged {
@@ -1051,6 +1066,7 @@ impl Live {
                         name,
                         presence: Presence::Offline,
                         avatar: opt(&u["userAvatar"]["image"]["downloadUrl"]),
+                        status: None,
                     },
                 )
             })
@@ -1068,6 +1084,9 @@ impl Live {
             .into_iter()
             .flatten()
         {
+            if let Some(u) = users.get_mut(st["userId"].as_str().unwrap_or("")) {
+                u.status = custom_status(&st["customStatus"]);
+            }
             let presence = match st["availability"]["value"].as_str() {
                 Some("away") => Presence::Away,
                 Some("dnd") => Presence::Dnd,
@@ -1485,6 +1504,51 @@ impl Live {
                 let mut events = self.refresh_tickets(&ticket_ids).await?;
                 events.push(Event::Notice(notice));
                 Ok(events)
+            }
+            Command::SetCustomStatus {
+                emoji,
+                text,
+                clear_after,
+            } => {
+                use ops::set_custom_status::{
+                    CustomStatusClearAfter as C, CustomStatusInput, Variables,
+                };
+                let clear_after = match clear_after.as_str() {
+                    "30m" => C::minutes30,
+                    "1h" => C::hour1,
+                    "2h" => C::hours2,
+                    "today" => C::today,
+                    "week" => C::thisWeek,
+                    _ => C::never,
+                };
+                let data = self
+                    .api
+                    .run::<ops::SetCustomStatus>(Variables {
+                        status: CustomStatusInput {
+                            emoji: emoji.clone(),
+                            text: text.clone(),
+                            clear_after,
+                            expires_at: None,
+                            do_not_disturb_until: None,
+                        },
+                    })
+                    .await?;
+                ok(&data, "setCustomStatus")?;
+                Ok(vec![Event::StatusChanged {
+                    user_id: self.me.clone(),
+                    status: Some(CustomStatus { emoji, text }),
+                }])
+            }
+            Command::ClearCustomStatus => {
+                let data = self
+                    .api
+                    .run::<ops::ClearCustomStatus>(ops::clear_custom_status::Variables {})
+                    .await?;
+                ok(&data, "clearCustomStatus")?;
+                Ok(vec![Event::StatusChanged {
+                    user_id: self.me.clone(),
+                    status: None,
+                }])
             }
             Command::LoadCustomer { ticket_id } => {
                 let data = self

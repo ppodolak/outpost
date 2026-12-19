@@ -703,6 +703,47 @@ pub async fn status(
     Ok(())
 }
 
+/// `outpost status custom …` / `clear-custom`.
+pub async fn custom_status(
+    set: Option<(String, Option<String>, String)>,
+    demo: bool,
+    profile: Option<&str>,
+    json: bool,
+) -> Result<()> {
+    if let Some((_, _, when)) = &set
+        && !["never", "30m", "1h", "2h", "today", "week"].contains(&when.as_str())
+    {
+        return Err(Error::Config(format!(
+            "--for `{when}`: use 30m, 1h, 2h, today, week or never"
+        )));
+    }
+    let mut src = Source::open(demo, profile).await?;
+    let cmd = match set {
+        Some((emoji, text, clear_after)) => Command::SetCustomStatus {
+            emoji,
+            text,
+            clear_after,
+        },
+        None => Command::ClearCustomStatus,
+    };
+    let status = src.exec(cmd).await?.into_iter().find_map(|e| match e {
+        Event::StatusChanged { status, .. } => Some(status),
+        _ => None,
+    });
+    let status = status.flatten();
+    if json {
+        print_json(&json!({ "custom_status": status }));
+    } else {
+        println!(
+            "{}",
+            status
+                .map(|s| s.line())
+                .unwrap_or_else(|| "no custom status".into())
+        );
+    }
+    Ok(())
+}
+
 /// `outpost watch`: live events as NDJSON on stdout until interrupted
 /// (ADR-0013). Hooks from config run for the same events.
 pub async fn watch(types: Vec<String>, demo: bool, profile: Option<&str>) -> Result<()> {
@@ -1540,6 +1581,8 @@ mod tests {
                 Command::SetChannelNotify { .. } => Some("chat notify"),
                 Command::LoadAnalytics { .. } => Some("analytics"),
                 Command::LoadCustomer { .. } => Some("desk customer"),
+                Command::SetCustomStatus { .. } => Some("status custom"),
+                Command::ClearCustomStatus => Some("status clear-custom"),
                 Command::AddCustomerNote { .. } => Some("desk customer-note"),
                 Command::SetTicketStatus { .. } | Command::AssignTicket { .. } => Some("desk set"),
                 Command::BulkTicketStatus { .. } | Command::BulkAssign { .. } => {

@@ -294,6 +294,7 @@ impl Cache {
             | Event::CustomEmojiUpdated(_)
             | Event::CallChanged { .. }
             | Event::CustomerLoaded { .. }
+            | Event::StatusChanged { .. }
             | Event::Notice(_)
             | Event::AnalyticsLoaded(_) => Ok(()),
             Event::MessageDeleted { message_id, .. } => {
