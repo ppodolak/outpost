@@ -202,7 +202,7 @@ async fn run(
         }
         // A picture moved or went away: clear its old pixels with a full repaint.
         if media.images_moved() {
-            let redraw = terminal.clear().and_then(|_| {
+            let redraw = repaint(&mut terminal).and_then(|_| {
                 terminal
                     .draw(|f| view::draw(f, &app, &mut media))
                     .map(|_| ())
@@ -512,7 +512,7 @@ fn edit_in_editor(
         .status();
     *terminal = ratatui::init();
     input_modes(true);
-    let _ = terminal.clear();
+    let _ = repaint(terminal);
     let result = match status {
         Ok(s) if s.success() => Some(std::fs::read_to_string(&path)?),
         Ok(_) => None,
@@ -598,7 +598,16 @@ fn suspend(terminal: &mut ratatui::DefaultTerminal) {
         .status();
     *terminal = ratatui::init();
     input_modes(true);
-    let _ = terminal.clear();
+    let _ = repaint(terminal);
+}
+
+/// Clears the screen and makes the next draw repaint everything. Not
+/// `Terminal::clear`: that asks the terminal where the cursor is, and the key
+/// reader swallows the answer ("The cursor position could not be read within a
+/// normal duration"). A resize to the same size clears without asking.
+fn repaint(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
+    let size = terminal.size()?;
+    terminal.resize(ratatui::layout::Rect::new(0, 0, size.width, size.height))
 }
 
 fn notify_settings(n: &outpost_core::config::Notifications) -> Result<app::NotifySettings> {

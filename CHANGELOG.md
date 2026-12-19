@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: outpost could quit with "The cursor position could not be read
+  within a normal duration" (since 0.6.8). Repainting the screen after a
+  picture moved asked the terminal for the cursor position while the key
+  reader was listening; it now clears without asking. The same 2-second stall
+  after `$EDITOR` and `ctrl-z` is gone too.
+
 ## 0.7.0 — 2026-12-19
 
 - Custom status: people's status ("🌴 On holiday") shows after their name in
