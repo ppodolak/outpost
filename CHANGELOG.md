@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-12-19
 
 - Custom status: people's status ("🌴 On holiday") shows after their name in
   the conversation list and in the DM's title, and updates live. Set yours
