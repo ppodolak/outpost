@@ -423,6 +423,7 @@ union MarkThreadReadResultErrorUnion = Error | MarkThreadReadResult
 type Message {
   _id: String
   createdAt: String
+  conversationId: Conversation
   userId: String
   userName: String
   userEmail: String
@@ -513,6 +514,16 @@ input MessageEmailDetailsInput {
   bcc: [String]
   subject: String
 }
+
+union MessageErrorUnion_acceptTicketDraft = Error | Message
+
+union MessageErrorUnion_draftTicket = Error | Message
+
+union MessageErrorUnion_refreshTicketDraft = Error | Message
+
+union MessageErrorUnion_rejectTicketDraft = Error | Message
+
+union MessageErrorUnion_updateTicketDraft = Error | Message
 
 type MessageLinkPreview {
   url: String
@@ -660,6 +671,11 @@ type Mutation {
   pinMessage(messageId: String!): PinMessageErrorUnion
   unpinMessage(messageId: String!): PinMessageErrorUnion_unpin
   updateMessageTags(messageId: String!, addTagIds: [String], removeTagIds: [String]): MessageUpdateTagsErrorUnion
+  draftTicketFromMessage(messageId: String!): MessageErrorUnion_draftTicket
+  acceptTicketDraft(messageId: String!, title: String, description: String, issueType: String, priority: String, parentKey: String, labels: [String!], components: [String!]): MessageErrorUnion_acceptTicketDraft
+  rejectTicketDraft(messageId: String!): MessageErrorUnion_rejectTicketDraft
+  updateTicketDraft(messageId: String!, title: String, description: String, issueType: String, priority: String, parentKey: String, labels: [String!], components: [String!]): MessageErrorUnion_updateTicketDraft
+  refreshTicketDraft(messageId: String!): MessageErrorUnion_refreshTicketDraft
   editConversation(conversationId: String!, users: [String], removeFromConversation: Boolean, setAsReadForCurrentUser: Boolean, sharedWith: [String], removeUserIds: [String]): EditConversationErrorUnion
   editConversationStatus(conversationId: String!, status: ConversationStatus!, prevStatus: ConversationStatus!, snoozeTimestamp: String, senderSocketId: String): EditConversationStatusErrorUnion
   markConversationAsSpam(conversationId: String!, blockContact: Boolean): EditConversationStatusErrorUnion

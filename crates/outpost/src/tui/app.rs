@@ -770,6 +770,24 @@ impl App {
             hint: ":read all".into(),
             action: Action::ReadAll,
         });
+        if self.tab == Tab::Chat
+            && let Some(d) = self
+                .selected_message()
+                .and_then(|m| m.ticket_draft.as_ref())
+            && !matches!(d.status.as_str(), "Accepted" | "Rejected")
+        {
+            for (label, cmd) in [
+                ("Jira draft: create the ticket", "jira accept"),
+                ("Jira draft: reject", "jira reject"),
+                ("Jira draft: redraft", "jira refresh"),
+            ] {
+                items.push(PaletteItem {
+                    label: label.into(),
+                    hint: format!(":{cmd}"),
+                    action: Action::Command(cmd.into()),
+                });
+            }
+        }
         if self.tab == Tab::Desk && self.selected_ticket().is_some() {
             for (label, action) in [
                 ("Mark as spam", Action::Command("spam".into())),
@@ -1596,6 +1614,25 @@ impl App {
             (Some("ai"), None) => return self.apply(Action::AskAi),
             (Some("spam"), block) => return self.mark_spam(block == Some("block")),
             (Some("threads"), None) => return self.apply(Action::ShowThreads),
+            (Some("jira"), what) => {
+                let rest = |n: usize| {
+                    line.split_whitespace()
+                        .skip(n)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                let action = match what {
+                    None => DraftAction::Create,
+                    Some("accept") => DraftAction::Accept {
+                        title: Some(rest(2)).filter(|t| !t.is_empty()),
+                    },
+                    Some("reject") => DraftAction::Reject,
+                    Some("refresh") => DraftAction::Refresh,
+                    Some("title") if !rest(2).is_empty() => DraftAction::Retitle { title: rest(2) },
+                    _ => return self.say("jira: accept [title], reject, refresh, title <text>, or nothing to draft one".into()),
+                };
+                return self.ticket_draft(action);
+            }
             (Some(w @ ("follow" | "unfollow")), None) => {
                 let Some(m) = self.selected_message() else {
                     return self.say("select a message first (Chat)".into());
@@ -2338,6 +2375,32 @@ impl App {
             text,
             clear_after,
         }]
+    }
+
+    /// `:jira …` on the selected message: Inbox's Jira ticket draft for it.
+    fn ticket_draft(&mut self, action: DraftAction) -> Vec<Command> {
+        let Some(m) = self.selected_message() else {
+            return self.say("select a message first (Chat)".into());
+        };
+        let has_draft = m.ticket_draft.is_some();
+        let message_id = m.id.clone();
+        let text = match (&action, has_draft) {
+            (DraftAction::Create, true) => {
+                return self.say(
+                    "this message has a draft: :jira accept, reject, refresh or title".into(),
+                );
+            }
+            (DraftAction::Create, false) => "asking Inbox to draft a Jira ticket…",
+            (_, false) => {
+                return self.say("no Jira draft on this message: :jira drafts one".into());
+            }
+            (DraftAction::Accept { .. }, _) => "creating the Jira ticket…",
+            (DraftAction::Reject, _) => "rejecting the draft…",
+            (DraftAction::Refresh, _) => "redrafting…",
+            (DraftAction::Retitle { .. }, _) => "renaming the draft…",
+        };
+        self.say(text.into());
+        vec![Command::TicketDraft { message_id, action }]
     }
 
     /// `:spam`, `:spam block`: the selected ticket to Spam (and its sender blocked).
@@ -3460,6 +3523,41 @@ mod tests {
         assert!(
             matches!(&cmds[..], [Command::DeskReply { ticket_id, text, note: false, recipients: None, .. }]
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn jira_drafts_from_chat() {
+        let mut a = app();
+        typed(&mut a, "2");
+        typed(&mut a, "G");
+        let id = a.selected_message().unwrap().id.clone();
+        let had = a.selected_message().unwrap().ticket_draft.is_some();
+        typed(&mut a, ":jira");
+        let cmds = a.on_key(KeyEvent::from(KeyCode::Enter));
+        if had {
+            assert!(cmds.is_empty());
+        } else {
+            assert!(
+                matches!(&cmds[..], [Command::TicketDraft { message_id, action: DraftAction::Create }] if *message_id == id),
+                "{cmds:?}"
+            );
+        }
+        // A message with a draft: accept with a new title.
+        let with_draft = a
+            .data
+            .messages
+            .values()
+            .flatten()
+            .find(|m| m.ticket_draft.is_some())
+            .cloned()
+            .unwrap();
+        a.jump_to_message(&with_draft.channel_id, &with_draft.id);
+        typed(&mut a, ":jira accept Fix socket reconnects");
+        let cmds = a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(
+            matches!(&cmds[..], [Command::TicketDraft { action: DraftAction::Accept { title: Some(t) }, .. }] if t == "Fix socket reconnects"),
             "{cmds:?}"
         );
     }

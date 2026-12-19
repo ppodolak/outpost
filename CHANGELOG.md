@@ -16,6 +16,10 @@
   replies and mentions first; Enter opens the thread. `:follow` / `:unfollow`
   on a message. From scripts: `outpost chat threads`, `chat follow <id>`,
   `chat unfollow <id>`.
+- Jira ticket drafts: `:jira` on a message asks Inbox's AI to draft a ticket;
+  on a draft, `:jira accept [title]` creates it, `:jira reject`, `:jira
+  refresh` and `:jira title <text>` (also in `ctrl-k`). From scripts: `outpost
+  chat jira <message> draft|accept|reject|refresh|title [--title …]`.
 
 ## 0.6.9 — 2026-12-18
 

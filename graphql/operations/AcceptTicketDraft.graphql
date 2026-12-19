@@ -1,0 +1,16 @@
+mutation AcceptTicketDraft($messageId: String!, $title: String) {
+  acceptTicketDraft(messageId: $messageId, title: $title) {
+    __typename
+    ... on Message {
+      _id userId userName userEmail content html createdAt type status
+      threadId isPinned tags conversationId { _id }
+      threadMeta { replyCount lastReplyAt }
+      reactions { emoji code owners { _id username } }
+      attachments { _id name mime size downloadUrl }
+      linkPreview { url title description siteName }
+      uiBlocks { kind specJson }
+      ticketDraft { status title issueType priority labels jiraKey jiraUrl failedReason }
+    }
+    ... on Error { errorCode errorMessage }
+  }
+}

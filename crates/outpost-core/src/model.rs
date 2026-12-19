@@ -259,6 +259,22 @@ pub fn parse_when(input: &str, now: i64) -> Option<i64> {
     )
 }
 
+/// What to do with a message's Jira ticket draft.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftAction {
+    /// Ask Inbox's AI to draft a ticket from the message.
+    Create,
+    Accept {
+        title: Option<String>,
+    },
+    Reject,
+    Refresh,
+    Retitle {
+        title: String,
+    },
+}
+
 /// A thread you follow: its first message and how much is new.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FollowedThread {
@@ -642,6 +658,13 @@ pub enum Command {
     ClearCustomStatus,
     /// The threads you follow; answered with `ThreadsLoaded`.
     LoadThreads,
+    /// A Jira ticket draft on a message: draft one from it, accept (optionally
+    /// with a new title), reject, refresh, or retitle. Answered with the
+    /// message, updated.
+    TicketDraft {
+        message_id: Id,
+        action: DraftAction,
+    },
     /// Follow or stop following a thread (by its first message).
     FollowThread {
         thread_id: Id,

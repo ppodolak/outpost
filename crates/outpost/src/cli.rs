@@ -73,6 +73,16 @@ pub enum ChatCmd {
     },
     /// The threads you follow, unread first.
     Threads,
+    /// A Jira ticket from a message: `draft`, then `accept [--title]`, `reject`,
+    /// `refresh` or `title <text>`.
+    Jira {
+        message_id: String,
+        /// draft, accept, reject, refresh or title.
+        action: String,
+        /// The ticket's title (accept, title).
+        #[arg(long)]
+        title: Option<String>,
+    },
     /// Follow a thread (by its first message's id).
     Follow { message_id: String },
     /// Stop following a thread.
@@ -429,6 +439,44 @@ pub async fn chat(cmd: ChatCmd, demo: bool, profile: Option<&str>, json: bool) -
                         t.channel_name, t.replies, t.root.id
                     );
                 }
+            }
+        }
+        ChatCmd::Jira {
+            message_id,
+            action,
+            title,
+        } => {
+            let action = match (action.as_str(), title) {
+                ("draft", _) => DraftAction::Create,
+                ("accept", title) => DraftAction::Accept { title },
+                ("reject", _) => DraftAction::Reject,
+                ("refresh", _) => DraftAction::Refresh,
+                ("title", Some(title)) => DraftAction::Retitle { title },
+                ("title", None) => return Err(Error::Config("title needs --title".into())),
+                (other, _) => {
+                    return Err(Error::Config(format!(
+                        "unknown action `{other}` (draft, accept, reject, refresh, title)"
+                    )));
+                }
+            };
+            let m = src
+                .exec(Command::TicketDraft { message_id, action })
+                .await?
+                .into_iter()
+                .find_map(|e| match e {
+                    Event::MessageUpdated(m) => Some(m),
+                    _ => None,
+                });
+            let d = m.and_then(|m| m.ticket_draft);
+            if json {
+                print_json(&to_json(&d));
+            } else if let Some(d) = d {
+                println!(
+                    "{} · {}{}",
+                    d.status,
+                    d.title.unwrap_or_default(),
+                    d.jira_key.map(|k| format!(" · {k}")).unwrap_or_default()
+                );
             }
         }
         ChatCmd::Follow { message_id } => {
@@ -1683,6 +1731,7 @@ mod tests {
                 Command::SetCustomStatus { .. } => Some("status custom"),
                 Command::MarkSpam { .. } => Some("desk spam"),
                 Command::LoadThreads => Some("chat threads"),
+                Command::TicketDraft { .. } => Some("chat jira"),
                 Command::FollowThread { .. } => Some("chat follow / chat unfollow"),
                 Command::SetCustomerBlocked { .. } => Some("desk block / desk unblock"),
                 Command::ClearCustomStatus => Some("status clear-custom"),

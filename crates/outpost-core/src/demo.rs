@@ -729,6 +729,37 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
                 customer,
             }]
         }
+        Command::TicketDraft { message_id, action } => {
+            let Some(m) = state
+                .messages
+                .values_mut()
+                .flatten()
+                .find(|m| m.id == message_id)
+            else {
+                return vec![];
+            };
+            let d = m.ticket_draft.get_or_insert_with(|| TicketDraft {
+                status: "Pending".into(),
+                title: Some("Follow up on this message".into()),
+                issue_type: Some("Task".into()),
+                priority: Some("Medium".into()),
+                labels: vec![],
+                jira_key: None,
+                jira_url: None,
+                failed_reason: None,
+            });
+            match action {
+                DraftAction::Create | DraftAction::Refresh => d.status = "Pending".into(),
+                DraftAction::Accept { title } => {
+                    d.title = title.or(d.title.take());
+                    d.status = "Accepted".into();
+                    d.jira_key = Some("DEMO-101".into());
+                }
+                DraftAction::Reject => d.status = "Rejected".into(),
+                DraftAction::Retitle { title } => d.title = Some(title),
+            }
+            vec![Event::MessageUpdated(m.clone())]
+        }
         Command::LoadThreads => {
             let mut threads: Vec<FollowedThread> = state
                 .messages

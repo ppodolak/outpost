@@ -1605,6 +1605,57 @@ impl Live {
                 }
                 Box::pin(self.handle(Command::LoadCustomer { ticket_id })).await
             }
+            Command::TicketDraft { message_id, action } => {
+                let (data, field) = match action {
+                    DraftAction::Create => (
+                        self.api
+                            .run::<ops::DraftTicket>(ops::draft_ticket::Variables { message_id })
+                            .await?,
+                        "draftTicketFromMessage",
+                    ),
+                    DraftAction::Accept { title } => (
+                        self.api
+                            .run::<ops::AcceptTicketDraft>(ops::accept_ticket_draft::Variables {
+                                message_id,
+                                title,
+                            })
+                            .await?,
+                        "acceptTicketDraft",
+                    ),
+                    DraftAction::Reject => (
+                        self.api
+                            .run::<ops::RejectTicketDraft>(ops::reject_ticket_draft::Variables {
+                                message_id,
+                            })
+                            .await?,
+                        "rejectTicketDraft",
+                    ),
+                    DraftAction::Refresh => (
+                        self.api
+                            .run::<ops::RefreshTicketDraft>(ops::refresh_ticket_draft::Variables {
+                                message_id,
+                            })
+                            .await?,
+                        "refreshTicketDraft",
+                    ),
+                    DraftAction::Retitle { title } => (
+                        self.api
+                            .run::<ops::UpdateTicketDraft>(ops::update_ticket_draft::Variables {
+                                message_id,
+                                title: Some(title),
+                            })
+                            .await?,
+                        "updateTicketDraft",
+                    ),
+                };
+                let m = ok(&data, field)?;
+                let channel_id = s(&m["conversationId"]["_id"]);
+                Ok(vec![Event::MessageUpdated(message(
+                    m,
+                    &channel_id,
+                    &self.me,
+                ))])
+            }
             Command::LoadThreads => {
                 let data = self
                     .api
