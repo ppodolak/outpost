@@ -94,6 +94,16 @@ pub enum DeskCmd {
     Customer { id: String },
     /// Add a note about the customer of a conversation (kept in Inbox for the team).
     CustomerNote { id: String, text: String },
+    /// Move a conversation to Spam; `--block` blocks its sender too.
+    Spam {
+        id: String,
+        #[arg(long)]
+        block: bool,
+    },
+    /// Block the customer of a conversation: their messages go to Spam.
+    Block { id: String },
+    /// Unblock the customer of a conversation.
+    Unblock { id: String },
     /// Reply to the customer by email. Without TEXT the body is read from stdin.
     Reply {
         id: String,
@@ -946,6 +956,29 @@ async fn customer_of(src: &mut Source, ticket_id: &str) -> Result<Option<Custome
         }))
 }
 
+/// `desk block` / `desk unblock`: the customer of a conversation.
+async fn set_blocked(src: &mut Source, id: &str, blocked: bool, json: bool) -> Result<()> {
+    let contact = customer_of(src, id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("Inbox has no contact for `{id}`")))?;
+    src.exec(Command::SetCustomerBlocked {
+        ticket_id: id.to_owned(),
+        contact_id: contact.id.clone(),
+        blocked,
+    })
+    .await?;
+    if json {
+        print_json(&json!({ "contact_id": contact.id, "blocked": blocked }));
+    } else {
+        println!(
+            "{} {}",
+            contact.name,
+            if blocked { "blocked" } else { "unblocked" }
+        );
+    }
+    Ok(())
+}
+
 /// `desk customer` and `desk customer-note`: the customer, after adding a note when given one.
 async fn customer_cmd(src: &mut Source, id: &str, note: Option<String>, json: bool) -> Result<()> {
     let cmd = match note {
@@ -1080,6 +1113,23 @@ pub async fn desk(cmd: DeskCmd, demo: bool, profile: Option<&str>, json: bool) -
             }
         }
         DeskCmd::Customer { id } => customer_cmd(&mut src, &id, None, json).await?,
+        DeskCmd::Spam { id, block } => {
+            src.exec(Command::MarkSpam {
+                ticket_id: id.clone(),
+                block,
+            })
+            .await?;
+            if json {
+                print_json(&json!({ "spam": id, "blocked": block }));
+            } else {
+                println!(
+                    "{id} moved to Spam{}",
+                    if block { "; sender blocked" } else { "" }
+                );
+            }
+        }
+        DeskCmd::Block { id } => set_blocked(&mut src, &id, true, json).await?,
+        DeskCmd::Unblock { id } => set_blocked(&mut src, &id, false, json).await?,
         DeskCmd::CustomerNote { id, text } => customer_cmd(&mut src, &id, Some(text), json).await?,
         DeskCmd::Read { id } => {
             let mut t = find(src.snap(), &id)?;
@@ -1582,6 +1632,8 @@ mod tests {
                 Command::LoadAnalytics { .. } => Some("analytics"),
                 Command::LoadCustomer { .. } => Some("desk customer"),
                 Command::SetCustomStatus { .. } => Some("status custom"),
+                Command::MarkSpam { .. } => Some("desk spam"),
+                Command::SetCustomerBlocked { .. } => Some("desk block / desk unblock"),
                 Command::ClearCustomStatus => Some("status clear-custom"),
                 Command::AddCustomerNote { .. } => Some("desk customer-note"),
                 Command::SetTicketStatus { .. } | Command::AssignTicket { .. } => Some("desk set"),

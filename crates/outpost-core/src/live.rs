@@ -1539,6 +1539,38 @@ impl Live {
                     status: Some(CustomStatus { emoji, text }),
                 }])
             }
+            Command::MarkSpam { ticket_id, block } => {
+                let data = self
+                    .api
+                    .run::<ops::MarkSpam>(ops::mark_spam::Variables {
+                        conversation_id: ticket_id.clone(),
+                        block_contact: Some(block),
+                    })
+                    .await?;
+                ok(&data, "markConversationAsSpam")?;
+                self.state.tickets.retain(|t| t.id != ticket_id);
+                Ok(vec![Event::TicketRemoved { ticket_id }])
+            }
+            Command::SetCustomerBlocked {
+                ticket_id,
+                contact_id,
+                blocked,
+            } => {
+                if blocked {
+                    let data = self
+                        .api
+                        .run::<ops::BlockContact>(ops::block_contact::Variables { contact_id })
+                        .await?;
+                    ok(&data, "blockContact")?;
+                } else {
+                    let data = self
+                        .api
+                        .run::<ops::UnblockContact>(ops::unblock_contact::Variables { contact_id })
+                        .await?;
+                    ok(&data, "unblockContact")?;
+                }
+                Box::pin(self.handle(Command::LoadCustomer { ticket_id })).await
+            }
             Command::ClearCustomStatus => {
                 let data = self
                     .api

@@ -425,3 +425,30 @@ pub struct SetCustomStatus;
     variables_derives = "Debug, Clone"
 )]
 pub struct ClearCustomStatus;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/MarkSpam.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct MarkSpam;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/BlockContact.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct BlockContact;
+
+#[derive(GraphQLQuery)]
+#[graphql(
+    schema_path = "../../graphql/schema.graphql",
+    query_path = "../../graphql/operations/UnblockContact.graphql",
+    response_derives = "Debug, Clone",
+    variables_derives = "Debug, Clone"
+)]
+pub struct UnblockContact;

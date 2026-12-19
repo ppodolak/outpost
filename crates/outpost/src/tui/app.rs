@@ -767,6 +767,23 @@ impl App {
             hint: ":read all".into(),
             action: Action::ReadAll,
         });
+        if self.tab == Tab::Desk && self.selected_ticket().is_some() {
+            for (label, action) in [
+                ("Mark as spam", Action::Command("spam".into())),
+                (
+                    "Mark as spam and block the sender",
+                    Action::Command("spam block".into()),
+                ),
+                ("Block the customer", Action::Command("block".into())),
+                ("Unblock the customer", Action::Command("unblock".into())),
+            ] {
+                items.push(PaletteItem {
+                    label: label.into(),
+                    hint: "ticket".into(),
+                    action,
+                });
+            }
+        }
         if self.tab == Tab::Desk {
             for name in self.replies.keys() {
                 items.push(PaletteItem {
@@ -1566,6 +1583,9 @@ impl App {
                 return self.ask_ai(question);
             }
             (Some("ai"), None) => return self.apply(Action::AskAi),
+            (Some("spam"), block) => return self.mark_spam(block == Some("block")),
+            (Some("block"), None) => return self.set_blocked(true),
+            (Some("unblock"), None) => return self.set_blocked(false),
             (Some("reply"), Some(name)) => return self.saved_reply(name),
             (Some("reply"), None) => return self.saved_reply(""),
             (Some("cnote"), Some(_)) => {
@@ -2294,6 +2314,47 @@ impl App {
         }]
     }
 
+    /// `:spam`, `:spam block`: the selected ticket to Spam (and its sender blocked).
+    fn mark_spam(&mut self, block: bool) -> Vec<Command> {
+        if self.tab != Tab::Desk {
+            return self.say("spam is for help desk tickets (Desk)".into());
+        }
+        let Some(t) = self.selected_ticket() else {
+            return self.say("select a ticket first".into());
+        };
+        let ticket_id = t.id.clone();
+        let who = t.customer.clone();
+        self.say(if block {
+            format!("marking as spam and blocking {who}…")
+        } else {
+            format!("marking as spam (from {who})…")
+        });
+        vec![Command::MarkSpam { ticket_id, block }]
+    }
+
+    /// `:block`, `:unblock`: the selected ticket's customer (loaded with `I`).
+    fn set_blocked(&mut self, blocked: bool) -> Vec<Command> {
+        let Some(t) = self.selected_ticket().filter(|_| self.tab == Tab::Desk) else {
+            return self.say("select a ticket first (Desk)".into());
+        };
+        let ticket_id = t.id.clone();
+        let Some(Some(c)) = self.customers.get(&ticket_id) else {
+            self.customer_panel = true;
+            return self.say("loading the customer (I); run it again once it shows".into());
+        };
+        let contact_id = c.id.clone();
+        self.say(format!(
+            "{} {}…",
+            if blocked { "blocking" } else { "unblocking" },
+            c.name
+        ));
+        vec![Command::SetCustomerBlocked {
+            ticket_id,
+            contact_id,
+            blocked,
+        }]
+    }
+
     /// `:read all`: every conversation and the whole Activity list marked read.
     fn read_all(&mut self) -> Vec<Command> {
         let mut cmds = Vec::new();
@@ -2850,6 +2911,12 @@ impl App {
                 }
             }
             Event::Notice(text) => self.flash = Some((text, Instant::now())),
+            Event::TicketRemoved { ticket_id } => {
+                self.data.tickets.retain(|t| t.id != ticket_id);
+                self.ticket_sel = self
+                    .ticket_sel
+                    .min(self.visible_tickets().len().saturating_sub(1));
+            }
             Event::StatusChanged { user_id, status } => {
                 if let Some(u) = self.data.users.get_mut(&user_id) {
                     u.status = status;
@@ -3346,6 +3413,46 @@ mod tests {
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
             "{cmds:?}"
         );
+    }
+
+    #[test]
+    fn spam_and_block_from_desk() {
+        let mut a = app();
+        typed(&mut a, "3");
+        let id = a.selected_ticket().unwrap().id.clone();
+        typed(&mut a, ":spam block");
+        let cmds = a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(
+            matches!(&cmds[..], [Command::MarkSpam { ticket_id, block: true }] if *ticket_id == id),
+            "{cmds:?}"
+        );
+        a.on_event(Event::TicketRemoved {
+            ticket_id: id.clone(),
+        });
+        assert!(
+            a.visible_tickets().iter().all(|t| t.id != id),
+            "gone from the queue"
+        );
+        // Blocking needs the customer: the first try opens the panel.
+        let next = a.selected_ticket().unwrap().id.clone();
+        typed(&mut a, ":block");
+        assert!(
+            a.on_key(KeyEvent::from(KeyCode::Enter))
+                .iter()
+                .all(|c| !matches!(c, Command::SetCustomerBlocked { .. }))
+        );
+        assert!(a.customer_panel);
+        let customer = outpost_core::demo::sample_customer(&a.data, &next);
+        a.on_event(Event::CustomerLoaded {
+            ticket_id: next.clone(),
+            customer,
+        });
+        typed(&mut a, ":block");
+        assert!(matches!(
+            &a.on_key(KeyEvent::from(KeyCode::Enter))[..],
+            [Command::SetCustomerBlocked { blocked: true, .. }]
+        ));
+        assert!(a.palette_items().iter().any(|i| i.label == "Mark as spam"));
     }
 
     #[test]

@@ -1,0 +1,7 @@
+mutation BlockContact($contactId: String!) {
+  blockContact(contactId: $contactId) {
+    __typename
+    ... on BlockContact { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

@@ -8,6 +8,10 @@
   by default), clear it with `:status clear`; `:status away|dnd|online` still
   sets availability. From scripts: `outpost status custom 🏖 On holiday --for
   week` and `outpost status clear-custom`.
+- Spam and blocking in Desk: `:spam` moves the selected ticket to Spam,
+  `:spam block` blocks its sender too; `:block` / `:unblock` act on the
+  customer (also in `ctrl-k`). From scripts: `outpost desk spam <id>
+  [--block]`, `desk block <id>`, `desk unblock <id>`.
 
 ## 0.6.9 — 2026-12-18
 

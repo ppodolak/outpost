@@ -1,0 +1,7 @@
+mutation MarkSpam($conversationId: String!, $blockContact: Boolean) {
+  markConversationAsSpam(conversationId: $conversationId, blockContact: $blockContact) {
+    __typename
+    ... on EditConversationStatus { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

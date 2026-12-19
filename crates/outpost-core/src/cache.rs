@@ -259,6 +259,12 @@ impl Cache {
         match event {
             Event::MessageCreated(m) | Event::MessageUpdated(m) => upsert_message(&self.conn, m),
             Event::TicketUpdated(t) => upsert_ticket(&self.conn, t),
+            Event::TicketRemoved { ticket_id } => {
+                self.conn
+                    .execute("DELETE FROM tickets WHERE id = ?1", [ticket_id])
+                    .map_err(db)?;
+                Ok(())
+            }
             Event::PresenceChanged { user_id, presence } => {
                 let j: Option<String> = self
                     .conn

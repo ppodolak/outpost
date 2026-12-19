@@ -713,6 +713,22 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
                 status,
             }]
         }
+        Command::MarkSpam { ticket_id, .. } => {
+            state.tickets.retain(|t| t.id != ticket_id);
+            vec![Event::TicketRemoved { ticket_id }]
+        }
+        Command::SetCustomerBlocked {
+            ticket_id, blocked, ..
+        } => {
+            let mut customer = sample_customer(state, &ticket_id);
+            if let Some(c) = customer.as_mut() {
+                c.blocked = blocked;
+            }
+            vec![Event::CustomerLoaded {
+                ticket_id,
+                customer,
+            }]
+        }
         Command::ClearCustomStatus => {
             if let Some(u) = state.users.get_mut(&state.me) {
                 u.status = None;

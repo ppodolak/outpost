@@ -132,6 +132,13 @@ type AssignUserToConversation {
 
 union AssignUserToConversationErrorUnion = Error | AssignUserToConversation
 
+type BlockContact {
+  _id: ID
+  success: Boolean
+}
+
+union BlockContactErrorUnion = Error | BlockContact
+
 type BulkActionFailure {
   conversationId: ID!
   code: String!
@@ -630,6 +637,7 @@ type Mutation {
   updateMessageTags(messageId: String!, addTagIds: [String], removeTagIds: [String]): MessageUpdateTagsErrorUnion
   editConversation(conversationId: String!, users: [String], removeFromConversation: Boolean, setAsReadForCurrentUser: Boolean, sharedWith: [String], removeUserIds: [String]): EditConversationErrorUnion
   editConversationStatus(conversationId: String!, status: ConversationStatus!, prevStatus: ConversationStatus!, snoozeTimestamp: String, senderSocketId: String): EditConversationStatusErrorUnion
+  markConversationAsSpam(conversationId: String!, blockContact: Boolean): EditConversationStatusErrorUnion
   setConversationNotification(conversationId: String!, value: ConversationNotificationValue!): SetConversationNotificationErrorUnion
   assignUserToConversation(conversationId: String!, userId: String): AssignUserToConversationErrorUnion
   bulkEditConversationStatus(conversationIds: [ID!]!, status: ConversationStatus!, snoozeTimestamp: String, senderSocketId: String): BulkActionResultErrorUnion
@@ -637,6 +645,8 @@ type Mutation {
   editConversationSubscription(conversationId: String!, lastSeenMsg: String!): EditConversationSubscriptionErrorUnion
   markThreadRead(threadId: String!, lastSeenReplyId: String): MarkThreadReadResultErrorUnion
   addContactNote(contactId: String!, value: String!): AddContactNoteErrorUnion
+  blockContact(contactId: String!): BlockContactErrorUnion
+  unblockContact(contactId: String!): UnblockContactErrorUnion
   setMessageReminder(messageId: ID!, remindAt: String!): MessageReminderErrorUnion
   removeMessageReminder(reminderId: ID!): DeleteMessageReminderErrorUnion
   completeMessageReminder(reminderId: ID!): DeleteMessageReminderErrorUnion
@@ -822,6 +832,13 @@ type UiBlock {
   kind: String!
   specJson: String!
 }
+
+type UnblockContact {
+  _id: ID
+  success: Boolean
+}
+
+union UnblockContactErrorUnion = Error | UnblockContact
 
 scalar Upload
 

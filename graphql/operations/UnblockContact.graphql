@@ -1,0 +1,7 @@
+mutation UnblockContact($contactId: String!) {
+  unblockContact(contactId: $contactId) {
+    __typename
+    ... on UnblockContact { _id success }
+    ... on Error { errorCode errorMessage }
+  }
+}

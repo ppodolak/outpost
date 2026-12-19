@@ -183,6 +183,7 @@ Press `?` for every key and `ctrl-k` for the palette. The essentials:
 | `:reply <name>` | a Desk reply starting from a saved reply |
 | `:read all` | mark every conversation and Activity item read |
 | `:status 🏖 On holiday for week` | your custom status (`:status clear` removes it) |
+| `:spam` / `:spam block` | Desk: the ticket to Spam (and its sender blocked); `:block`, `:unblock` |
 | `j` `k` · `h` `l` · `tab` | move, switch panes |
 | `enter` | open a channel or thread, jump from Activity |
 | `]u` | next unread conversation |

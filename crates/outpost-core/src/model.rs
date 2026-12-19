@@ -483,6 +483,10 @@ pub enum Event {
     ActivityAdded(Activity),
     /// The organisation's own emoji names changed.
     CustomEmojiUpdated(Vec<String>),
+    /// A help desk conversation left the queue (marked as spam).
+    TicketRemoved {
+        ticket_id: Id,
+    },
     /// Someone set or cleared their custom status.
     StatusChanged {
         user_id: Id,
@@ -620,6 +624,17 @@ pub enum Command {
         clear_after: String,
     },
     ClearCustomStatus,
+    /// Help desk: the conversation to Spam, the sender blocked too when asked.
+    MarkSpam {
+        ticket_id: Id,
+        block: bool,
+    },
+    /// Block or unblock the customer of a conversation (their mail goes to Spam).
+    SetCustomerBlocked {
+        ticket_id: Id,
+        contact_id: Id,
+        blocked: bool,
+    },
     LoadAnalytics {
         days: u32,
     },
