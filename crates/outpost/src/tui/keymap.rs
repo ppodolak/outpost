@@ -52,6 +52,8 @@ pub enum Action {
     SavedReply(String),
     /// Every conversation and Activity item marked read.
     ReadAll,
+    /// The threads you follow.
+    ShowThreads,
     SetDeskView(DeskView),
     /// `g v`: the conversation in Inbox's web app, to start or join its call.
     JoinCall,
@@ -180,6 +182,7 @@ static ACTIONS: &[(&str, Action, &str)] = &[
         Action::ToggleCustomer,
         "Desk: show or hide the customer",
     ),
+    ("threads", Action::ShowThreads, "threads you follow"),
     ("next-tab", Action::NextTab, "next tab"),
     ("prev-tab", Action::PrevTab, "previous tab"),
     ("next-unread", Action::NextUnread, "next unread"),
@@ -259,6 +262,7 @@ static DEFAULTS: &[(&str, &str)] = &[
     ("g d", "tab-desk"),
     ("g n", "tab-analytics"),
     ("g x", "open-links"),
+    ("g r", "threads"),
     ("g v", "join-call"),
     ("] u", "next-unread"),
     ("[ u", "prev-unread"),
@@ -413,7 +417,7 @@ mod tests {
     fn defaults_sequences_and_prefixes() {
         let k = Keymap::default();
         assert!(matches!(k.lookup("j"), Lookup::Action(Action::Down)));
-        assert!(matches!(k.lookup("g"), Lookup::Pending(v) if v.len() == 10));
+        assert!(matches!(k.lookup("g"), Lookup::Pending(v) if v.len() == 11));
         assert!(matches!(k.lookup("g g"), Lookup::Action(Action::Top)));
         assert!(matches!(k.lookup("z"), Lookup::None));
         let mut seen = std::collections::HashSet::new();

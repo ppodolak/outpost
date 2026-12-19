@@ -301,6 +301,7 @@ impl Cache {
             | Event::CallChanged { .. }
             | Event::CustomerLoaded { .. }
             | Event::StatusChanged { .. }
+            | Event::ThreadsLoaded(_)
             | Event::Notice(_)
             | Event::AnalyticsLoaded(_) => Ok(()),
             Event::MessageDeleted { message_id, .. } => {

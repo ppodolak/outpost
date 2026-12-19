@@ -1,0 +1,7 @@
+mutation FollowThread($threadId: String!) {
+  followThread(threadId: $threadId) {
+    __typename
+    ... on FollowThreadResult { threadId isFollowing success }
+    ... on Error { errorCode errorMessage }
+  }
+}

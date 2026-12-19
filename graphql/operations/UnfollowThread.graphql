@@ -1,0 +1,7 @@
+mutation UnfollowThread($threadId: String!) {
+  unfollowThread(threadId: $threadId) {
+    __typename
+    ... on UnfollowThreadResult { threadId isFollowing success }
+    ... on Error { errorCode errorMessage }
+  }
+}

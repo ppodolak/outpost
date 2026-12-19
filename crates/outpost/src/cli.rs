@@ -71,6 +71,12 @@ pub enum ChatCmd {
         message_id: String,
         when: String,
     },
+    /// The threads you follow, unread first.
+    Threads,
+    /// Follow a thread (by its first message's id).
+    Follow { message_id: String },
+    /// Stop following a thread.
+    Unfollow { message_id: String },
     /// Pin (or with --remove, unpin) a message.
     Pin {
         target: String,
@@ -398,6 +404,49 @@ fn print_messages(snap: &Snapshot, msgs: &[Message]) {
 pub async fn chat(cmd: ChatCmd, demo: bool, profile: Option<&str>, json: bool) -> Result<()> {
     let mut src = Source::open(demo, profile).await?;
     match cmd {
+        ChatCmd::Threads => {
+            let threads = src
+                .exec(Command::LoadThreads)
+                .await?
+                .into_iter()
+                .find_map(|e| match e {
+                    Event::ThreadsLoaded(t) => Some(t),
+                    _ => None,
+                });
+            let threads = threads.unwrap_or_default();
+            if json {
+                print_json(&to_json(&threads));
+            } else {
+                for t in &threads {
+                    let new = match (t.unread, t.mention) {
+                        (0, _) => "        ".to_owned(),
+                        (n, true) => format!("{n:>2} new @ "),
+                        (n, false) => format!("{n:>2} new   "),
+                    };
+                    let text: String = clean(&t.root.text).chars().take(60).collect();
+                    println!(
+                        "{new}#{:<16} {:>3} replies  {text}  [{}]",
+                        t.channel_name, t.replies, t.root.id
+                    );
+                }
+            }
+        }
+        ChatCmd::Follow { message_id } => {
+            src.exec(Command::FollowThread {
+                thread_id: message_id,
+                follow: true,
+            })
+            .await?;
+            println!("following");
+        }
+        ChatCmd::Unfollow { message_id } => {
+            src.exec(Command::FollowThread {
+                thread_id: message_id,
+                follow: false,
+            })
+            .await?;
+            println!("stopped following");
+        }
         ChatCmd::Channels { unread } => {
             let list: Vec<&Channel> = src
                 .snap()
@@ -1633,6 +1682,8 @@ mod tests {
                 Command::LoadCustomer { .. } => Some("desk customer"),
                 Command::SetCustomStatus { .. } => Some("status custom"),
                 Command::MarkSpam { .. } => Some("desk spam"),
+                Command::LoadThreads => Some("chat threads"),
+                Command::FollowThread { .. } => Some("chat follow / chat unfollow"),
                 Command::SetCustomerBlocked { .. } => Some("desk block / desk unblock"),
                 Command::ClearCustomStatus => Some("status clear-custom"),
                 Command::AddCustomerNote { .. } => Some("desk customer-note"),

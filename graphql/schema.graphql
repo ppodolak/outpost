@@ -389,6 +389,31 @@ type ExtendedError {
   errorMessage: String
 }
 
+type FollowThreadResult {
+  threadId: String
+  isFollowing: Boolean
+  success: Boolean
+}
+
+union FollowThreadResultErrorUnion = Error | FollowThreadResult
+
+type FollowedThreadItem {
+  threadId: String
+  conversationId: String
+  conversationName: String
+  parent: Message
+  lastReply: Message
+  replyCount: Int
+  unreadCount: Int
+  hasUnreadNameMention: Boolean!
+}
+
+type FollowedThreadsList {
+  items: [FollowedThreadItem]
+}
+
+union FollowedThreadsListErrorUnion = Error | FollowedThreadsList
+
 type MarkThreadReadResult {
   success: Boolean
 }
@@ -643,6 +668,8 @@ type Mutation {
   bulkEditConversationStatus(conversationIds: [ID!]!, status: ConversationStatus!, snoozeTimestamp: String, senderSocketId: String): BulkActionResultErrorUnion
   bulkAssignUserToConversation(conversationIds: [ID!]!, userId: ID, senderSocketId: String): BulkActionResultErrorUnion
   editConversationSubscription(conversationId: String!, lastSeenMsg: String!): EditConversationSubscriptionErrorUnion
+  followThread(threadId: String!): FollowThreadResultErrorUnion
+  unfollowThread(threadId: String!): UnfollowThreadResultErrorUnion
   markThreadRead(threadId: String!, lastSeenReplyId: String): MarkThreadReadResultErrorUnion
   addContactNote(contactId: String!, value: String!): AddContactNoteErrorUnion
   blockContact(contactId: String!): BlockContactErrorUnion
@@ -695,6 +722,7 @@ type Query {
   contactByConversation(conversationId: String!): ContactErrorUnion
   contactNotes(conversationId: String!, afterId: String): ContactNotesListErrorUnion
   channels(type: [String], search: String, status: [String], pagination: ChannelListPaginationInput, sort: ChannelListSortInput): ChannelListErrorUnion
+  myFollowedThreads: FollowedThreadsListErrorUnion
   chatUnread: ChatUnreadErrorUnion
   organization: OrganizationErrorUnion
   searchMessages(searchQuery: String, msgType: String!, tagId: String, filters: SearchFiltersInput, pagination: SearchPaginationInput!): MessageListSearchErrorUnion
@@ -839,6 +867,14 @@ type UnblockContact {
 }
 
 union UnblockContactErrorUnion = Error | UnblockContact
+
+type UnfollowThreadResult {
+  threadId: String
+  isFollowing: Boolean
+  success: Boolean
+}
+
+union UnfollowThreadResultErrorUnion = Error | UnfollowThreadResult
 
 scalar Upload
 

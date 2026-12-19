@@ -259,6 +259,20 @@ pub fn parse_when(input: &str, now: i64) -> Option<i64> {
     )
 }
 
+/// A thread you follow: its first message and how much is new.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FollowedThread {
+    pub channel_id: Id,
+    pub channel_name: String,
+    /// The message that started it (`root.id` is the thread's id).
+    pub root: Message,
+    pub replies: u32,
+    pub unread: u32,
+    /// An unread reply @names you.
+    pub mention: bool,
+    pub last_reply_at: i64,
+}
+
 /// The person behind a help desk conversation, as Inbox keeps them.
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
 pub struct Customer {
@@ -483,6 +497,8 @@ pub enum Event {
     ActivityAdded(Activity),
     /// The organisation's own emoji names changed.
     CustomEmojiUpdated(Vec<String>),
+    /// The threads you follow, unread first.
+    ThreadsLoaded(Vec<FollowedThread>),
     /// A help desk conversation left the queue (marked as spam).
     TicketRemoved {
         ticket_id: Id,
@@ -624,6 +640,13 @@ pub enum Command {
         clear_after: String,
     },
     ClearCustomStatus,
+    /// The threads you follow; answered with `ThreadsLoaded`.
+    LoadThreads,
+    /// Follow or stop following a thread (by its first message).
+    FollowThread {
+        thread_id: Id,
+        follow: bool,
+    },
     /// Help desk: the conversation to Spam, the sender blocked too when asked.
     MarkSpam {
         ticket_id: Id,

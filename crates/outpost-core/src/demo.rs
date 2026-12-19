@@ -729,6 +729,41 @@ pub fn apply(state: &mut Snapshot, cmd: Command, id: &mut impl FnMut() -> String
                 customer,
             }]
         }
+        Command::LoadThreads => {
+            let mut threads: Vec<FollowedThread> = state
+                .messages
+                .iter()
+                .flat_map(|(cid, list)| {
+                    list.iter()
+                        .filter(|m| m.reply_count > 0)
+                        .map(move |m| (cid, m))
+                })
+                .map(|(cid, m)| FollowedThread {
+                    channel_id: cid.clone(),
+                    channel_name: state
+                        .channels
+                        .iter()
+                        .find(|c| &c.id == cid)
+                        .map(|c| c.name.clone())
+                        .unwrap_or_default(),
+                    root: m.clone(),
+                    replies: m.reply_count,
+                    unread: 1,
+                    mention: false,
+                    last_reply_at: m.at,
+                })
+                .collect();
+            threads.sort_by_key(|t| std::cmp::Reverse(t.last_reply_at));
+            vec![Event::ThreadsLoaded(threads)]
+        }
+        Command::FollowThread { follow, .. } => vec![Event::Notice(
+            if follow {
+                "following the thread"
+            } else {
+                "stopped following the thread"
+            }
+            .into(),
+        )],
         Command::ClearCustomStatus => {
             if let Some(u) = state.users.get_mut(&state.me) {
                 u.status = None;

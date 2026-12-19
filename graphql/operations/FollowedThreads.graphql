@@ -1,0 +1,13 @@
+query FollowedThreads {
+  myFollowedThreads {
+    __typename
+    ... on FollowedThreadsList {
+      items {
+        threadId conversationId conversationName replyCount unreadCount hasUnreadNameMention
+        parent { _id userId userName content createdAt type threadId }
+        lastReply { createdAt }
+      }
+    }
+    ... on Error { errorCode errorMessage }
+  }
+}

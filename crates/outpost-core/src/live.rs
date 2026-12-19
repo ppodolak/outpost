@@ -503,6 +503,40 @@ fn link_preview(v: &Value) -> Option<LinkPreview> {
     })
 }
 
+/// The answer to `FollowedThreads`: unread (mentions first), then newest.
+pub fn followed_threads(data: &Value, me: &str) -> Result<Vec<FollowedThread>> {
+    let list = ok(data, "myFollowedThreads")?;
+    let mut out: Vec<FollowedThread> = list["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|t| t["parent"].is_object())
+        .map(|t| {
+            let channel_id = s(&t["conversationId"]);
+            let unread = t["unreadCount"].as_u64().unwrap_or(0) as u32;
+            let mut root = message(&t["parent"], &channel_id, me);
+            root.reply_count = t["replyCount"].as_u64().unwrap_or(0) as u32;
+            FollowedThread {
+                channel_name: s(&t["conversationName"]),
+                root,
+                replies: t["replyCount"].as_u64().unwrap_or(0) as u32,
+                unread,
+                mention: t["hasUnreadNameMention"] == true,
+                last_reply_at: ts(&t["lastReply"]["createdAt"]),
+                channel_id,
+            }
+        })
+        .collect();
+    out.sort_by_key(|t| {
+        (
+            !t.mention,
+            t.unread == 0,
+            std::cmp::Reverse(t.last_reply_at),
+        )
+    });
+    Ok(out)
+}
+
 /// A custom status from Inbox (`null` or no emoji: none).
 pub fn custom_status(v: &Value) -> Option<CustomStatus> {
     Some(CustomStatus {
@@ -1570,6 +1604,38 @@ impl Live {
                     ok(&data, "unblockContact")?;
                 }
                 Box::pin(self.handle(Command::LoadCustomer { ticket_id })).await
+            }
+            Command::LoadThreads => {
+                let data = self
+                    .api
+                    .run::<ops::FollowedThreads>(ops::followed_threads::Variables {})
+                    .await?;
+                Ok(vec![Event::ThreadsLoaded(followed_threads(
+                    &data, &self.me,
+                )?)])
+            }
+            Command::FollowThread { thread_id, follow } => {
+                if follow {
+                    let data = self
+                        .api
+                        .run::<ops::FollowThread>(ops::follow_thread::Variables { thread_id })
+                        .await?;
+                    ok(&data, "followThread")?;
+                } else {
+                    let data = self
+                        .api
+                        .run::<ops::UnfollowThread>(ops::unfollow_thread::Variables { thread_id })
+                        .await?;
+                    ok(&data, "unfollowThread")?;
+                }
+                Ok(vec![Event::Notice(
+                    if follow {
+                        "following the thread"
+                    } else {
+                        "stopped following the thread"
+                    }
+                    .into(),
+                )])
             }
             Command::ClearCustomStatus => {
                 let data = self

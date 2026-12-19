@@ -94,7 +94,8 @@ pub fn kinds(e: &Event, snap: &Snapshot) -> Vec<&'static str> {
         | Event::AnalyticsLoaded(_)
         | Event::CallChanged { .. }
         | Event::CustomerLoaded { .. }
-        | Event::TicketRemoved { .. } => vec![],
+        | Event::TicketRemoved { .. }
+        | Event::ThreadsLoaded(_) => vec![],
         Event::MessagesLoaded { .. } | Event::SearchResults { .. } | Event::ActivityAdded(_) => {
             vec![]
         }

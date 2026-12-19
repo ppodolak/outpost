@@ -301,6 +301,8 @@ pub struct App {
     /// Written and waiting for y/n: ticket, note?, text.
     pub desk_pending: Option<DeskPending>,
     pub results_title: String,
+    /// The results list holds followed threads: Enter opens the thread.
+    pub results_threads: bool,
     pub tag_sel: usize,
     /// Tag names ticked in the picker.
     pub tag_marks: Vec<String>,
@@ -381,6 +383,7 @@ impl App {
             desk_compose: None,
             desk_pending: None,
             results_title: String::new(),
+            results_threads: false,
             tag_sel: 0,
             tag_marks: Vec::new(),
             typing_sent: None,
@@ -1404,7 +1407,10 @@ impl App {
 
     fn on_results_key(&mut self, key: KeyEvent) -> Vec<Command> {
         match key.code {
-            KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.mode = Mode::Normal;
+                self.results_threads = false;
+            }
             KeyCode::Char('j') | KeyCode::Down => {
                 self.results_sel = (self.results_sel + 1).min(self.results.len().saturating_sub(1))
             }
@@ -1413,8 +1419,13 @@ impl App {
             }
             KeyCode::Enter => {
                 self.mode = Mode::Normal;
+                let threads = std::mem::take(&mut self.results_threads);
                 if let Some(m) = self.results.get(self.results_sel).cloned() {
-                    return self.jump_to_message(&m.channel_id, &m.id);
+                    let cmds = self.jump_to_message(&m.channel_id, &m.id);
+                    if threads {
+                        self.open_thread(m.id.clone());
+                    }
+                    return cmds;
                 }
             }
             _ => {}
@@ -1584,6 +1595,17 @@ impl App {
             }
             (Some("ai"), None) => return self.apply(Action::AskAi),
             (Some("spam"), block) => return self.mark_spam(block == Some("block")),
+            (Some("threads"), None) => return self.apply(Action::ShowThreads),
+            (Some(w @ ("follow" | "unfollow")), None) => {
+                let Some(m) = self.selected_message() else {
+                    return self.say("select a message first (Chat)".into());
+                };
+                let thread_id = m.thread_root.clone().unwrap_or_else(|| m.id.clone());
+                return vec![Command::FollowThread {
+                    thread_id,
+                    follow: w == "follow",
+                }];
+            }
             (Some("block"), None) => return self.set_blocked(true),
             (Some("unblock"), None) => return self.set_blocked(false),
             (Some("reply"), Some(name)) => return self.saved_reply(name),
@@ -1873,6 +1895,10 @@ impl App {
             Action::DeskNote if self.tab == Tab::Desk => return self.desk_write(true, false, ""),
             Action::SavedReply(name) => return self.saved_reply(&name),
             Action::ReadAll => return self.read_all(),
+            Action::ShowThreads => {
+                self.say("loading the threads you follow…".into());
+                return vec![Command::LoadThreads];
+            }
             Action::DeskForward if self.tab == Tab::Desk => return self.desk_forward(),
             Action::DeskNew if self.tab == Tab::Desk => return self.desk_new(),
             Action::DeskNote | Action::DeskReplyAll | Action::DeskForward | Action::DeskNew => {}
@@ -2911,6 +2937,29 @@ impl App {
                 }
             }
             Event::Notice(text) => self.flash = Some((text, Instant::now())),
+            Event::ThreadsLoaded(threads) => {
+                let new = threads.iter().filter(|t| t.unread > 0).count();
+                self.results = threads
+                    .into_iter()
+                    .map(|t| {
+                        let mut m = t.root;
+                        let head = match (t.unread, t.mention) {
+                            (0, _) => format!("{} replies", t.replies),
+                            (n, true) => format!("● {n} new, mentions you"),
+                            (n, false) => format!("● {n} new of {}", t.replies),
+                        };
+                        m.text = format!("{head} · {}", m.text);
+                        m
+                    })
+                    .collect();
+                self.results_sel = 0;
+                self.results_title = format!(
+                    "{} threads you follow · {new} with new replies · enter opens",
+                    self.results.len()
+                );
+                self.results_threads = true;
+                self.mode = Mode::Results;
+            }
             Event::TicketRemoved { ticket_id } => {
                 self.data.tickets.retain(|t| t.id != ticket_id);
                 self.ticket_sel = self
@@ -3325,7 +3374,7 @@ mod tests {
     fn which_key_prefix_then_action() {
         let mut a = app();
         typed(&mut a, "g");
-        assert_eq!(a.which_key().len(), 10);
+        assert_eq!(a.which_key().len(), 11);
         typed(&mut a, "d");
         assert!(a.pending.is_empty());
         assert_eq!(a.tab, Tab::Desk);
@@ -3411,6 +3460,48 @@ mod tests {
         assert!(
             matches!(&cmds[..], [Command::DeskReply { ticket_id, text, note: false, recipients: None, .. }]
                 if ticket_id == "t5" && text == "Yes, 3 to 5 days."),
+            "{cmds:?}"
+        );
+    }
+
+    #[test]
+    fn followed_threads_list_opens_a_thread() {
+        let mut a = app();
+        typed(&mut a, "2");
+        assert!(matches!(&typed(&mut a, "gr")[..], [Command::LoadThreads]));
+        let root = a
+            .data
+            .messages
+            .values()
+            .flatten()
+            .find(|m| m.reply_count > 0)
+            .unwrap()
+            .clone();
+        a.on_event(Event::ThreadsLoaded(vec![FollowedThread {
+            channel_id: root.channel_id.clone(),
+            channel_name: "backend".into(),
+            root: root.clone(),
+            replies: 2,
+            unread: 1,
+            mention: true,
+            last_reply_at: root.at,
+        }]));
+        assert_eq!(a.mode, Mode::Results);
+        assert!(
+            a.results[0].text.starts_with("● 1 new, mentions you"),
+            "{}",
+            a.results[0].text
+        );
+        a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(
+            a.thread.as_deref(),
+            Some(root.id.as_str()),
+            "the thread opens"
+        );
+        typed(&mut a, ":unfollow");
+        let cmds = a.on_key(KeyEvent::from(KeyCode::Enter));
+        assert!(
+            matches!(&cmds[..], [Command::FollowThread { thread_id, follow: false }] if *thread_id == root.id),
             "{cmds:?}"
         );
     }

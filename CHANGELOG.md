@@ -12,6 +12,10 @@
   `:spam block` blocks its sender too; `:block` / `:unblock` act on the
   customer (also in `ctrl-k`). From scripts: `outpost desk spam <id>
   [--block]`, `desk block <id>`, `desk unblock <id>`.
+- Threads you follow: `g r` (or `:threads`, or `ctrl-k`) lists them, new
+  replies and mentions first; Enter opens the thread. `:follow` / `:unfollow`
+  on a message. From scripts: `outpost chat threads`, `chat follow <id>`,
+  `chat unfollow <id>`.
 
 ## 0.6.9 — 2026-12-18
 
