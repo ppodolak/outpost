@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 — 2026-12-20
 
 - Fixed: outpost could quit with "The cursor position could not be read
   within a normal duration" (since 0.6.8). Repainting the screen after a
