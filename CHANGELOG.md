@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.3 — 2026-12-21
 
 - Switching conversations no longer flickers when pictures go away: outpost
   writes blanks over where a picture was instead of leaving and re-entering
