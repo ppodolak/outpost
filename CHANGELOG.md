@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Switching conversations no longer flickers when pictures go away: outpost
+  writes blanks over where a picture was instead of leaving and re-entering
+  the full-screen view (0.7.2).
+
 ## 0.7.2 — 2026-12-21
 
 - Fixed: in Warp, GIFs and pictures from the previous conversation stayed on

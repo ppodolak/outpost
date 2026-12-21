@@ -405,10 +405,12 @@ impl Media {
     /// A picture left a place it was drawn at. Terminals keep its pixels
     /// there (ratatui only rewrites changed text), so the screen needs a
     /// full repaint.
-    pub fn images_moved(&self) -> bool {
+    pub fn stale_images(&self) -> Vec<ratatui::layout::Rect> {
         self.images_before
             .iter()
-            .any(|r| !self.images_now.contains(r))
+            .filter(|r| !self.images_now.contains(r))
+            .copied()
+            .collect()
     }
 
     pub fn enabled(&self) -> bool {
@@ -747,11 +749,17 @@ mod tests {
         };
         m.images_before = vec![at(10)];
         m.images_now = vec![at(10)];
-        assert!(!m.images_moved(), "same place: nothing to clean");
+        assert!(m.stale_images().is_empty(), "same place: nothing to clean");
         m.images_now = vec![at(7)];
-        assert!(m.images_moved(), "scrolled: the old place keeps pixels");
+        assert!(
+            !m.stale_images().is_empty(),
+            "scrolled: the old place keeps pixels"
+        );
         m.images_before = vec![];
-        assert!(!m.images_moved(), "a new picture leaves nothing behind");
+        assert!(
+            m.stale_images().is_empty(),
+            "a new picture leaves nothing behind"
+        );
     }
 
     #[test]

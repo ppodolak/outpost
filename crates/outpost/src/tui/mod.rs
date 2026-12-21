@@ -201,8 +201,9 @@ async fn run(
             break Err(e.into());
         }
         // A picture moved or went away: clear its old pixels with a full repaint.
-        if media.images_moved() {
-            let redraw = drop_pictures(&mut terminal).and_then(|_| {
+        let stale = media.stale_images();
+        if !stale.is_empty() {
+            let redraw = drop_pictures(&mut terminal, &stale).and_then(|_| {
                 terminal
                     .draw(|f| view::draw(f, &app, &mut media))
                     .map(|_| ())
@@ -610,16 +611,25 @@ fn repaint(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
     terminal.resize(ratatui::layout::Rect::new(0, 0, size.width, size.height))
 }
 
-/// Removes every picture on screen, then repaints. Clearing alone is not
-/// enough in Warp: it keeps inline pictures through `ESC[2J`. Leaving and
-/// re-entering the alternate screen gives a fresh grid everywhere.
-fn drop_pictures(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
-    use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
-    crossterm::execute!(
-        terminal.backend_mut(),
-        LeaveAlternateScreen,
-        EnterAlternateScreen
-    )?;
+/// Removes pictures from where they were, then repaints. Clearing alone is
+/// not enough in Warp: it keeps inline pictures through `ESC[2J` and `ESC[nX`,
+/// but text written over a picture replaces it.
+fn drop_pictures(
+    terminal: &mut ratatui::DefaultTerminal,
+    stale: &[ratatui::layout::Rect],
+) -> std::io::Result<()> {
+    use crossterm::{cursor::MoveTo, style::Print};
+    use std::io::Write;
+    let screen = terminal.size()?;
+    let screen = ratatui::layout::Rect::new(0, 0, screen.width, screen.height);
+    let out = terminal.backend_mut();
+    for r in stale.iter().map(|r| r.intersection(screen)) {
+        let blank = " ".repeat(r.width as usize);
+        for y in r.top()..r.bottom() {
+            crossterm::queue!(out, MoveTo(r.x, y), Print(&blank))?;
+        }
+    }
+    out.flush()?;
     repaint(terminal)
 }
 
