@@ -202,7 +202,7 @@ async fn run(
         }
         // A picture moved or went away: clear its old pixels with a full repaint.
         if media.images_moved() {
-            let redraw = repaint(&mut terminal).and_then(|_| {
+            let redraw = drop_pictures(&mut terminal).and_then(|_| {
                 terminal
                     .draw(|f| view::draw(f, &app, &mut media))
                     .map(|_| ())
@@ -608,6 +608,19 @@ fn suspend(terminal: &mut ratatui::DefaultTerminal) {
 fn repaint(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
     let size = terminal.size()?;
     terminal.resize(ratatui::layout::Rect::new(0, 0, size.width, size.height))
+}
+
+/// Removes every picture on screen, then repaints. Clearing alone is not
+/// enough in Warp: it keeps inline pictures through `ESC[2J`. Leaving and
+/// re-entering the alternate screen gives a fresh grid everywhere.
+fn drop_pictures(terminal: &mut ratatui::DefaultTerminal) -> std::io::Result<()> {
+    use crossterm::terminal::{EnterAlternateScreen, LeaveAlternateScreen};
+    crossterm::execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        EnterAlternateScreen
+    )?;
+    repaint(terminal)
 }
 
 fn notify_settings(n: &outpost_core::config::Notifications) -> Result<app::NotifySettings> {

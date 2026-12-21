@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fixed: in Warp, GIFs and pictures from the previous conversation stayed on
+  screen after switching channels. Clearing the screen doesn't remove inline
+  pictures there, so outpost now leaves and re-enters the full-screen view
+  whenever a picture moves or goes away.
+
 ## 0.7.1 — 2026-12-20
 
 - Fixed: outpost could quit with "The cursor position could not be read
