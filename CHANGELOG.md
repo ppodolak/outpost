@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.2 — 2026-12-21
 
 - Fixed: in Warp, GIFs and pictures from the previous conversation stayed on
   screen after switching channels. Clearing the screen doesn't remove inline
