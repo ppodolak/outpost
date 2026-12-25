@@ -25,7 +25,7 @@ graphql-parser = "0.4"
 futures-util = "0.3"
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 keyring = { version = "3", features = ["apple-native", "windows-native", "async-secret-service", "tokio", "crypto-rust"] }
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 graphql_client = { version = "0.16.1", default-features = false, features = ["graphql_query_derive"] }
 jiff = "1.1.1"
 html2text = { version = "0.17.4", features = ["css"] }
